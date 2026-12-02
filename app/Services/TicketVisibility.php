@@ -13,8 +13,13 @@ class TicketVisibility
     {
         $query = Ticket::query();
 
-        if (! $user || ! $user->is_enabled) {
+        $modules = app(ModuleManager::class);
+        if (! $user || ! $user->is_enabled || ! $modules->enabled('tickets')) {
             return $query->whereRaw('1=0');
+        }
+        // Do not reinterpret historical advanced maintenance as simple.
+        if (! $modules->enabled('work_orders')) {
+            $query->where(fn (Builder $visible) => $visible->whereDoesntHave('maintenance')->orWhere('workflow_mode', 'simple'));
         }
         if ($user->isFacility()) {
             return $query;
@@ -47,7 +52,7 @@ class TicketVisibility
 
     public function canManage(?User $user, Ticket $ticket): bool
     {
-        if (! $user || ! $user->is_enabled) {
+        if (! $user || ! $user->is_enabled || ! $this->canView($user, $ticket)) {
             return false;
         }
         return $user->isFacility()

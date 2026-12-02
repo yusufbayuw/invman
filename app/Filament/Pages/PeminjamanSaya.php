@@ -43,7 +43,7 @@ class PeminjamanSaya extends Page implements HasTable
 
     public static function canAccess(): bool
     {
-        return (bool) (auth()->user()?->isSarpras() || auth()->user()?->isFacility() || auth()->user()?->isAssetManager());
+        return app(\App\Services\ModuleManager::class)->anyLoanTypeEnabled() && (bool) (auth()->user()?->isSarpras() || auth()->user()?->isFacility() || auth()->user()?->isAssetManager());
     }
 
     public static function shouldRegisterNavigation(): bool
@@ -53,9 +53,6 @@ class PeminjamanSaya extends Page implements HasTable
 
     public static function getNavigationLabel(): string
     {
-        if (app(\App\Services\ModuleManager::class)->state('loans') === 'inactive') {
-            return 'Riwayat Peminjaman';
-        }
         return auth()->user()?->isFacility() || auth()->user()?->isAssetManager() ? 'Peminjaman Dikelola' : 'Peminjaman Saya';
     }
 
@@ -386,7 +383,8 @@ class PeminjamanSaya extends Page implements HasTable
 
     private static function baseQuery(): Builder
     {
-        return LoanRequestNeed::query()->fromSub(static::needsUnion(), 'loan_request_needs');
+        return LoanRequestNeed::query()->fromSub(static::needsUnion(), 'loan_request_needs')
+            ->whereIn('type', array_keys(app(\App\Services\ModuleManager::class)->loanTypeOptions()));
     }
 
     private static function needsUnion(): QueryBuilder
@@ -468,6 +466,9 @@ class PeminjamanSaya extends Page implements HasTable
 
     private static function reservationForNeed(LoanRequestNeed $record): G005M009ItemReservation|G005M010RoomReservation|G005M019VehicleReservation|null
     {
+        if (! app(\App\Services\ModuleManager::class)->loanTypeEnabled($record->type)) {
+            return null;
+        }
         return match ($record->type) {
             'item' => G005M009ItemReservation::query()->with('item')->find($record->reservation_id),
             'room' => G005M010RoomReservation::query()->with('room')->find($record->reservation_id),

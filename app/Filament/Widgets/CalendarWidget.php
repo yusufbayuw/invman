@@ -161,6 +161,6 @@ class CalendarWidget extends FullCalendarWidget
     {
         $user = auth()->user();
 
-        return $user !== null && ($user->isFacility() || $user->isSarpras() || $user->isAssetManager());
+        return app(\App\Services\ModuleManager::class)->anyLoanTypeEnabled() && $user !== null && ($user->isFacility() || $user->isSarpras() || $user->isAssetManager());
     }
 }

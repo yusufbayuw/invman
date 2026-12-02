@@ -63,18 +63,16 @@ class ManajemenModul extends Page implements \Filament\Forms\Contracts\HasForms
     {
         return Toggle::make($key)->label($definition['label'])->helperText(function () use ($key, $definition): string {
             $manager = app(ModuleManager::class);
-            $state = match ($manager->state($key)) {
-                'active' => 'Aktif',
-                'draining' => 'Dalam penonaktifan ('.$manager->pending($key).' kewajiban)',
-                default => 'Nonaktif',
-            };
+            $state = $manager->enabled($key) ? 'Aktif' : 'Nonaktif';
+            $pending = $manager->pending($key);
             $dependencies = $definition['requires'] ?? [];
             if (isset($definition['parent'])) {
                 $dependencies[] = $definition['parent'];
             }
             $labels = array_map(fn ($module) => $manager->definitions()[$module]['label'], $dependencies);
 
-            return trim(($definition['description'] ?? '').' Status tersimpan: '.$state.'.'
+            return trim(($definition['description'] ?? '').' Status efektif: '.$state.'.'
+                .($pending > 0 ? ' Ada '.$pending.' kewajiban/jadwal yang tetap tercatat; operasi modul OFF tidak tersedia sampai diaktifkan kembali.' : '')
                 .($labels ? ' Bergantung pada: '.implode(', ', $labels).'. Pilihan disimpan meski induk nonaktif.' : ''));
         });
     }

@@ -35,7 +35,7 @@ class TugasTeknisi extends Page implements HasTable
     {
         $user = auth()->user();
 
-        return (bool) ($user?->is_enabled
+        return app(\App\Services\ModuleManager::class)->enabled('tickets') && (bool) ($user?->is_enabled
             && ($user->isFacility() || $user->isAssetManager()
                 || $user->ticketTeamMember()->where('is_active', true)->exists()));
     }
@@ -71,7 +71,7 @@ class TugasTeknisi extends Page implements HasTable
     /** Scope is enforced in SQL, never derived from a user-editable filter. */
     public static function taskQuery(): Builder
     {
-        return Ticket::query()
+        return app(\App\Services\TicketVisibility::class)->query(auth()->user())
             ->where('assigned_to', auth()->id())
             ->whereHas('maintenance');
     }
@@ -235,7 +235,8 @@ class TugasTeknisi extends Page implements HasTable
 
     public static function mayAccept(Ticket $record): bool
     {
-        return auth()->user()?->is_enabled === true
+        return static::canAccess() && app(\App\Services\TicketVisibility::class)->canView(auth()->user(), $record)
+            && auth()->user()?->is_enabled === true
             && TicketTeamMember::qualifiesFor($record, auth()->user())
             && (int) $record->assigned_to === (int) auth()->id()
             && $record->status === 'triaged'
@@ -245,7 +246,8 @@ class TugasTeknisi extends Page implements HasTable
 
     public static function mayWork(Ticket $record): bool
     {
-        return auth()->user()?->is_enabled === true
+        return static::canAccess() && app(\App\Services\TicketVisibility::class)->canView(auth()->user(), $record)
+            && auth()->user()?->is_enabled === true
             && TicketTeamMember::qualifiesFor($record, auth()->user())
             && (int) $record->assigned_to === (int) auth()->id()
             && in_array($record->status, ['in_progress', 'waiting_parts'], true)

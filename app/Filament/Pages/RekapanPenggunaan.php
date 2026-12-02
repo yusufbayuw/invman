@@ -44,6 +44,7 @@ class RekapanPenggunaan extends Page implements HasTable
     public static function canAccess(): bool
     {
         return app(\App\Services\ModuleManager::class)->enabled('reports')
+            && app(\App\Services\ModuleManager::class)->anyLoanTypeEnabled()
             && auth()->check() && (auth()->user()->isFacility() || auth()->user()->isSarpras());
     }
 

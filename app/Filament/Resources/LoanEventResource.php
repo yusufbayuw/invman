@@ -29,7 +29,7 @@ class LoanEventResource extends Resource
 
     public static function canViewAny(): bool
     {
-        return auth()->check()
+        return static::moduleEnabled() && auth()->check()
             && (auth()->user()->isSarpras() || auth()->user()->isFacility())
             && filled(auth()->user()->g001_m001_unit_id);
     }

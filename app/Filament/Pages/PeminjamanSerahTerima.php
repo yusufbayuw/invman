@@ -43,7 +43,7 @@ class PeminjamanSerahTerima extends Page implements HasForms
     {
         $user = auth()->user();
 
-        return (bool) ($user && ($user->isFacility() || $user->isSarpras() || $user->isAssetManager()));
+        return app(\App\Services\ModuleManager::class)->anyLoanTypeEnabled() && (bool) ($user && ($user->isFacility() || $user->isSarpras() || $user->isAssetManager()));
     }
 
     public function mount(): void

@@ -35,20 +35,17 @@ class TicketResource extends Resource
 
     public static function shouldRegisterNavigation(): bool
     {
-        // Authorized users can still find history after the module is drained.
-        return static::canViewAny();
-    }
-
-    public static function getNavigationLabel(): string
-    {
-        return app(\App\Services\ModuleManager::class)->state('tickets') === 'inactive'
-            ? 'Riwayat Tiket' : parent::getNavigationLabel();
+            return static::canViewAny();
     }
 
     public static function canViewAny(): bool
     {
+        if (! static::moduleEnabled()) {
+            return false;
+        }
+
         return (auth()->user()?->is_enabled && (auth()->user()->isSarpras() || auth()->user()->isFacility() || auth()->user()->isAssetManager())
-                && (app(\App\Services\ModuleManager::class)->enabled('tickets') || app(TicketVisibility::class)->query(auth()->user())->exists()))
+                )
             || (auth()->user()?->ticketTeamMember()->where('is_active', true)->exists() ?? false)
             || (auth()->user()?->workOrderAssignments()->where('is_active', true)->whereHas('jobTitle', fn ($query) => $query->where('is_active', true))->exists() ?? false)
             || (auth()->check() && app(\App\Services\WorkOrderWorkflowService::class)->scopeEligibleCandidates(\App\Models\WorkOrderApproval::query(), auth()->user())->exists());
@@ -57,7 +54,7 @@ class TicketResource extends Resource
     public static function canCreate(): bool { return app(TicketService::class)->canCreate(auth()->user()); }
     public static function canView(Model $record): bool
     {
-        return $record instanceof Ticket && app(TicketVisibility::class)->canView(auth()->user(), $record);
+        return static::moduleEnabled() && $record instanceof Ticket && app(TicketVisibility::class)->canView(auth()->user(), $record);
     }
     public static function canEdit(Model $record): bool { return false; }
     public static function canDelete(Model $record): bool { return false; }

@@ -82,7 +82,7 @@ final class ModuleManager
 
     public function publicLoanTypeVisible(string $type): bool
     {
-        return $this->enabled('public_schedule') && $this->state('loans_'.$type) !== 'inactive';
+        return $this->enabled('public_schedule') && $this->loanTypeEnabled($type);
     }
 
     public function activityEntryEnabled(string $activityId): bool
@@ -124,6 +124,7 @@ final class ModuleManager
 
     public function assertAdvanced(Ticket $ticket): void
     {
+        $this->assertEnabled('work_orders');
         if (! $ticket->usesAdvancedWorkflow()) {
             throw ValidationException::withMessages(['module' => 'Tiket ini menggunakan penanganan sederhana.']);
         }
@@ -226,6 +227,6 @@ final class ModuleManager
 
     public function state(string $module): string
     {
-        return $this->enabled($module) ? 'active' : ($this->pending($module) > 0 ? 'draining' : 'inactive');
+        return $this->enabled($module) ? 'active' : 'inactive';
     }
 }
