@@ -9,6 +9,17 @@
                         <x-filament::badge>{{ $statusLabel }}</x-filament::badge>
                         <span>{{ $record->activity?->name ?? '-' }}</span>
                     </div>
+                    @if($nextReturnRole)
+                        <div class="space-y-1 rounded-lg bg-gray-50 p-3 dark:bg-white/5" data-testid="return-next-step">
+                            <p class="font-semibold text-gray-950 dark:text-white">Langkah berikutnya</p>
+                            <p><strong>{{ $nextReturnRole }}</strong> mengonfirmasi pengembalian.</p>
+                            @if($canConfirmReturn)
+                                <p>Periksa kondisi fisik dan bukti, lalu gunakan tombol <strong>Konfirmasi Pengembalian</strong> di atas.</p>
+                            @else
+                                <p>Menunggu pihak tersebut. Belum ada tindakan yang perlu Anda lakukan.</p>
+                            @endif
+                        </div>
+                    @endif
                     <dl class="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         <div><dt class="text-gray-500">Pemohon</dt><dd class="font-medium">{{ $record->activity?->user?->name ?? '-' }}</dd></div>
                         <div><dt class="text-gray-500">Unit</dt><dd class="font-medium">{{ $record->activity?->unit?->name ?? '-' }}</dd></div>
@@ -53,7 +64,7 @@
                         @endif
                     </div>
                 </form>
-            @else
+            @elseif(!$nextReturnRole)
                 <x-filament::section>
                     <p class="text-sm text-gray-600 dark:text-gray-300">
                         @if($record->status === 'approved')
@@ -65,7 +76,7 @@
                                 Penyerahan telah tercatat.
                             @endif
                         @elseif($record->status === 'return_requested')
-                            Pengembalian telah diajukan. Pihak kedua yang berwenang dapat menggunakan <strong>Konfirmasi Pengembalian</strong> di bagian atas.
+                            Pengembalian telah diajukan dan masih menunggu konfirmasi pihak kedua.
                         @elseif($record->status === 'returned')
                             Pengembalian selesai. Nomor dan histori serah-terima tersimpan.
                         @else

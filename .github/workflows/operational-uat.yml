@@ -92,6 +92,7 @@ jobs:
             docs/operational-readiness/evidence/2026-11-04/browser-database-invariants.json
             docs/operational-readiness/evidence/2026-11-04/LOAN-*-error.png
             docs/operational-readiness/evidence/2026-11-04/*-touch.png
+            docs/operational-readiness/evidence/2026-11-04/*-next-step.png
             docs/operational-readiness/evidence/2026-11-04/*-sidebar-before-tap.png
           retention-days: 30
       - name: Operational browser roles and Work Order
