@@ -82,15 +82,17 @@ jobs:
         if: always()
         run: php tests/Support/OperationalUat/browser-invariants.php
       - name: Preserve early loan diagnostic evidence
-        if: always() && matrix.viewport == 'desktop'
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: loan-diagnostic-${{ github.sha }}
+          name: ${{ matrix.viewport == 'desktop' && 'loan-diagnostic' || 'loan-mobile-diagnostic' }}-${{ github.sha }}
           path: |
             docs/operational-readiness/evidence/2026-11-04/source-revision.json
             docs/operational-readiness/evidence/2026-11-04/browser-loan-lifecycle.json
             docs/operational-readiness/evidence/2026-11-04/browser-database-invariants.json
             docs/operational-readiness/evidence/2026-11-04/LOAN-*-error.png
+            docs/operational-readiness/evidence/2026-11-04/*-touch.png
+            docs/operational-readiness/evidence/2026-11-04/*-sidebar-before-tap.png
           retention-days: 30
       - name: Operational browser roles and Work Order
         if: always()
