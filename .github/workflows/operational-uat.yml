@@ -11,6 +11,11 @@ permissions:
   contents: read
 jobs:
   operational-uat:
+    name: ${{ matrix.viewport == 'desktop' && 'operational-uat' || 'operational-uat-mobile' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        viewport: [desktop, mobile]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     services:
@@ -71,12 +76,13 @@ jobs:
         if: always()
         env:
           UAT_BROWSER_CHANNEL: chromium
+          UAT_VIEWPORT: ${{ matrix.viewport }}
         run: node tests/Support/OperationalUat/browser-loans.cjs
       - name: Reconcile browser stock and two-party receipts
         if: always()
         run: php tests/Support/OperationalUat/browser-invariants.php
       - name: Preserve early loan diagnostic evidence
-        if: always()
+        if: always() && matrix.viewport == 'desktop'
         uses: actions/upload-artifact@v4
         with:
           name: loan-diagnostic-${{ github.sha }}
@@ -95,45 +101,46 @@ jobs:
         if: always()
         env:
           UAT_BROWSER_CHANNEL: chromium
+          UAT_VIEWPORT: ${{ matrix.viewport }}
         run: node tests/Support/OperationalUat/browser-work-order-retest.cjs
       - name: Hierarchical recovery audit and responsive ticket actions
-        if: always()
+        if: always() && matrix.viewport == 'desktop'
         env:
           UAT_BROWSER_CHANNEL: chromium
         run: node tests/Support/OperationalUat/browser-hierarchy.cjs
       - name: Workflow publication and versioned cost approval in browser
-        if: always()
+        if: always() && matrix.viewport == 'desktop'
         env:
           UAT_BROWSER_CHANNEL: chromium
         run: node tests/Support/OperationalUat/browser-cost.cjs
       - name: Browser session revocation and Livewire polling
-        if: always()
+        if: always() && matrix.viewport == 'desktop'
         env:
           UAT_BROWSER_CHANNEL: chromium
         run: node tests/Support/OperationalUat/browser-security.cjs
       - name: Module management browser UAT and role boundaries
-        if: always()
+        if: always() && matrix.viewport == 'desktop'
         env:
           UAT_BROWSER_CHANNEL: chromium
         run: node tests/Support/OperationalUat/browser-modules.cjs
       - name: Controlled authenticated read load
-        if: always()
+        if: always() && matrix.viewport == 'desktop'
         env:
           UAT_BROWSER_CHANNEL: chromium
         run: |
           php tests/Support/OperationalUat/load-metrics.php before
           node tests/Support/OperationalUat/http-load.cjs
       - name: Capture database counters after load
-        if: always()
+        if: always() && matrix.viewport == 'desktop'
         run: php tests/Support/OperationalUat/load-metrics.php after
       - name: Concurrent inventory transaction probes
-        if: always()
+        if: always() && matrix.viewport == 'desktop'
         run: php tests/Support/OperationalUat/transaction-probes.php
       - name: Queue scheduler and backup restore rehearsal
-        if: always()
+        if: always() && matrix.viewport == 'desktop'
         run: php tests/Support/OperationalUat/infra-recovery.php
       - name: Capture database invariants after operations
-        if: always()
+        if: always() && matrix.viewport == 'desktop'
         run: php tests/Support/OperationalUat/state.php
       - name: Collect sanitized server evidence
         if: always()
@@ -142,7 +149,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: operational-uat-${{ github.sha }}
+          name: ${{ matrix.viewport == 'desktop' && 'operational-uat' || 'operational-uat-mobile' }}-${{ github.sha }}
           path: docs/operational-readiness/evidence/2026-11-04
           retention-days: 30
 
