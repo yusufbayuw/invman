@@ -60,7 +60,7 @@ class RecurringAssetScheduleTest extends TestCase
         $admin->assignRole(\Spatie\Permission\Models\Role::findOrCreate(config('role.admin'), 'web'));
         $modules = app(\App\Services\ModuleManager::class);
         $modules->save($admin, ['recurring' => false]);
-        $this->assertSame('draining', $modules->state('recurring'));
+        $this->assertSame('inactive', $modules->state('recurring'));
         $this->assertFalse(app(LoanAvailabilityService::class)->roomIsAvailable(
             $room->id, Carbon::parse('2026-11-09 10:00'), Carbon::parse('2026-11-09 11:00')
         ));
@@ -71,8 +71,16 @@ class RecurringAssetScheduleTest extends TestCase
             $this->assertArrayHasKey('module', $exception->errors());
         }
         $this->assertDatabaseCount('recurring_asset_schedules', 1);
-        $schedule->update(['is_active' => false]);
-        $this->assertSame('inactive', $modules->state('recurring'));
+        try {
+            $schedule->update(['is_active' => false]);
+            $this->fail('Disabled recurring schedule must not be editable');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('module', $exception->errors());
+        }
+        $this->assertTrue($schedule->fresh()->is_active);
+        $modules->save($admin, ['recurring' => true]);
+        $schedule->refresh()->update(['is_active' => false]);
+        $this->assertSame('active', $modules->state('recurring'));
     }
 
     public function test_all_asset_options_and_locked_availability_reject_routine_conflicts(): void

@@ -112,6 +112,75 @@ class ModuleManagerTest extends TestCase
         $this->assertDatabaseCount('loan_events', 0);
     }
 
+    public function test_all_modules_off_removes_navigation_and_direct_access_for_super_admin(): void
+    {
+        $admin = $this->admin();
+        $this->actingAs($admin);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+        $manager = app(ModuleManager::class);
+        $manager->save($admin, array_fill_keys(array_keys($manager->definitions()), false));
+
+        foreach ([
+            \App\Filament\Resources\G002M007ItemResource::class,
+            \App\Filament\Resources\G003M006RoomResource::class,
+            \App\Filament\Resources\G008M017VehicleResource::class,
+            \App\Filament\Resources\G004M008ActivityResource::class,
+            \App\Filament\Resources\G005M009ItemReservationResource::class,
+            \App\Filament\Resources\G005M010RoomReservationResource::class,
+            \App\Filament\Resources\G005M019VehicleReservationResource::class,
+            \App\Filament\Resources\G007M013ItemHistoryResource::class,
+            \App\Filament\Resources\G007M014RoomHistoryResource::class,
+            \App\Filament\Resources\G007M021VehicleHistoryResource::class,
+            \App\Filament\Resources\TicketResource::class,
+            \App\Filament\Resources\RecurringAssetScheduleResource::class,
+            \App\Filament\Resources\WorkOrderWorkflowResource::class,
+            \App\Filament\Resources\LoanEventResource::class,
+        ] as $resource) {
+            $this->assertFalse($resource::shouldRegisterNavigation(), $resource);
+            $this->assertFalse($resource::canViewAny(), $resource);
+            $this->assertFalse($resource::canGloballySearch(), $resource);
+            $this->get($resource::getUrl())->assertForbidden();
+        }
+
+        foreach ([
+            \App\Filament\Pages\AjukanPeminjaman::class,
+            \App\Filament\Pages\PeminjamanSaya::class,
+            \App\Filament\Pages\PeminjamanCepat::class,
+            \App\Filament\Pages\PeminjamanSerahTerima::class,
+            \App\Filament\Pages\TugasTeknisi::class,
+            \App\Filament\Pages\RingkasanPeminjaman::class,
+            \App\Filament\Pages\RekapanPenggunaan::class,
+        ] as $page) {
+            $this->assertFalse($page::canAccess(), $page);
+            $this->get($page::getUrl())->assertForbidden();
+        }
+
+        foreach ([
+            \App\Filament\Widgets\QuickActionsWidget::class,
+            \App\Filament\Widgets\TicketAttentionWidget::class,
+            \App\Filament\Widgets\TechnicianTaskStats::class,
+            \App\Filament\Widgets\LoanOperationsStats::class,
+            \App\Filament\Widgets\LoanStatusChart::class,
+            \App\Filament\Widgets\LoanUsageTrendChart::class,
+            \App\Filament\Widgets\RecentLoanRequests::class,
+            \App\Filament\Widgets\CalendarWidget::class,
+            \App\Filament\Widgets\OperationalPriorityWidget::class,
+        ] as $widget) {
+            $this->assertFalse($widget::canView(), $widget);
+        }
+
+        $this->assertSame(0, app(\App\Services\LoanRequestService::class)->expireStaleHolds());
+        $this->assertSame(0, app(\App\Services\LoanRequestService::class)->notifyOverdueLoans());
+        $this->assertSame(0, app(\App\Services\TicketSlaService::class)->escalateOverdue());
+        $this->assertTrue(ManajemenModul::canAccess());
+        $this->get(ManajemenModul::getUrl())->assertOk();
+
+        $manager->save($admin, ['inventory' => true]);
+        $this->assertTrue(\App\Filament\Resources\G002M007ItemResource::canViewAny());
+        $this->assertFalse(\App\Filament\Resources\G003M006RoomResource::canViewAny());
+        $this->assertFalse($manager->loanTypeEnabled('item'));
+    }
+
     public function test_non_admin_cannot_manage_even_if_authenticated(): void
     {
         $user = User::factory()->create(['is_enabled' => true]);

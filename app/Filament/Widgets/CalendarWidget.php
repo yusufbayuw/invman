@@ -141,6 +141,9 @@ class CalendarWidget extends FullCalendarWidget
 
     public function fetchEvents(array $fetchInfo): array
     {
+        if (! static::canView()) {
+            return [];
+        }
         $query = app(LoanVisibility::class)->activities(G004M008Activity::query(), auth()->user());
 
         return $query->where('start_time', '<', $fetchInfo['end'])
@@ -161,6 +164,6 @@ class CalendarWidget extends FullCalendarWidget
     {
         $user = auth()->user();
 
-        return app(\App\Services\ModuleManager::class)->anyLoanTypeEnabled() && $user !== null && ($user->isFacility() || $user->isSarpras() || $user->isAssetManager());
+        return app(\App\Services\ModuleManager::class)->enabled('reports') && app(\App\Services\ModuleManager::class)->anyLoanTypeEnabled() && $user !== null && ($user->isFacility() || $user->isSarpras() || $user->isAssetManager());
     }
 }

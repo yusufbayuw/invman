@@ -99,6 +99,13 @@ class G004M008ActivityResource extends Resource
         return 'Kegiatan';
     }
 
+    public static function canView(\Illuminate\Database\Eloquent\Model $record): bool
+    {
+        return $record instanceof G004M008Activity
+            && app(\App\Services\ModuleManager::class)->activityEnabled($record)
+            && parent::canView($record);
+    }
+
     public static function canCreate(): bool
     {
         return app(\App\Services\ModuleManager::class)->anyLoanTypeEnabled() && parent::canCreate();

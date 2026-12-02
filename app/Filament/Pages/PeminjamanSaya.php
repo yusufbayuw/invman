@@ -68,9 +68,17 @@ class PeminjamanSaya extends Page implements HasTable
             : 'Seluruh kebutuhan barang, tempat/ruangan, dan kendaraan untuk unit Anda.';
     }
 
+    public function hydrate(): void
+    {
+        abort_unless(static::canAccess(), 403);
+        if ($this->activeType !== 'all' && ! array_key_exists($this->activeType, app(\App\Services\ModuleManager::class)->loanTypeOptions())) {
+            $this->activeType = 'all';
+        }
+    }
+
     public function setActiveType(string $type): void
     {
-        if (! in_array($type, ['all', 'item', 'room', 'vehicle'], true)) {
+        if ($type !== 'all' && ! array_key_exists($type, app(\App\Services\ModuleManager::class)->loanTypeOptions())) {
             return;
         }
 

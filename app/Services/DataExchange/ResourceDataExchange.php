@@ -75,7 +75,7 @@ class ResourceDataExchange
         abort_unless(PeminjamanSaya::canAccess(), 403);
         $columns = ['type', 'need_name', 'activity_id', 'activity_name', 'activity_status', 'unit_name', 'start_time', 'end_time', 'returned_at', 'status', 'receipt_number'];
         $rows = (function () use ($query, $columns): \Generator {
-            foreach ((clone $query)->reorder()->cursor() as $record) {
+            foreach ((clone $query)->whereIn('type', array_keys(app(\App\Services\ModuleManager::class)->loanTypeOptions()))->reorder()->cursor() as $record) {
                 yield array_map(fn ($column) => $this->exportValue($record, $column), $columns);
             }
         })();
