@@ -35,7 +35,7 @@ class TicketResource extends Resource
 
     public static function shouldRegisterNavigation(): bool
     {
-            return static::canViewAny();
+        return static::moduleEnabled() && static::canViewAny();
     }
 
     public static function canViewAny(): bool
@@ -44,10 +44,9 @@ class TicketResource extends Resource
             return false;
         }
 
-        return (auth()->user()?->is_enabled && (auth()->user()->isSarpras() || auth()->user()->isFacility() || auth()->user()->isAssetManager())
-                )
+        return (auth()->user()?->is_enabled && (auth()->user()->isSarpras() || auth()->user()->isFacility() || auth()->user()->isAssetManager()))
             || (auth()->user()?->ticketTeamMember()->where('is_active', true)->exists() ?? false)
-            || (auth()->user()?->workOrderAssignments()->where('is_active', true)->whereHas('jobTitle', fn ($query) => $query->where('is_active', true))->exists() ?? false)
+            || (app(\App\Services\ModuleManager::class)->enabled('work_orders') && (auth()->user()?->workOrderAssignments()->where('is_active', true)->whereHas('jobTitle', fn ($query) => $query->where('is_active', true))->exists() ?? false))
             || (auth()->check() && app(\App\Services\WorkOrderWorkflowService::class)->scopeEligibleCandidates(\App\Models\WorkOrderApproval::query(), auth()->user())->exists());
     }
 

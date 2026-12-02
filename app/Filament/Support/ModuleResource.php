@@ -31,6 +31,13 @@ abstract class ModuleResource extends Resource
         return static::moduleEnabled();
     }
 
+    public static function getEloquentQuery(): \Illuminate\Database\Eloquent\Builder
+    {
+        $query = parent::getEloquentQuery();
+
+        return static::moduleEnabled() ? $query : $query->whereRaw('1 = 0');
+    }
+
     public static function shouldRegisterNavigation(): bool
     {
         return static::moduleVisible() && parent::shouldRegisterNavigation();

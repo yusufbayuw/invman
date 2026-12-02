@@ -53,7 +53,7 @@ final class WorkOrderMaterialsService
 
     public function mayManage(Ticket $ticket, ?User $actor, bool $manager = false): bool
     {
-        if (! $ticket->usesAdvancedWorkflow() || ! $actor || ! $actor->is_enabled || ! $ticket->maintenance
+        if (! app(ModuleManager::class)->enabled('work_orders') || ! $ticket->usesAdvancedWorkflow() || ! $actor || ! $actor->is_enabled || ! $ticket->maintenance
             || ! in_array($ticket->status, ['triaged', 'in_progress', 'waiting_parts'], true)
             || ($ticket->handlingPlan && $ticket->handlingPlan->decision !== 'repair')) {
             return false;
@@ -67,6 +67,7 @@ final class WorkOrderMaterialsService
 
     private function authorized(Ticket $ticket, User $user, bool $manager = false): void
     {
+        app(ModuleManager::class)->assertAdvanced($ticket);
         $fresh = User::query()->find($user->id);
         if (! $fresh?->is_enabled || ! $ticket->maintenance
             || ! in_array($ticket->status, ['triaged', 'in_progress', 'waiting_parts'], true)

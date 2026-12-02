@@ -15,7 +15,7 @@ final class WorkOrderRevisionService
 {
     public function canRevise(Ticket $ticket, User $actor, string $checkpoint, ?WorkOrderApproval $rejection = null): bool
     {
-        if (! $ticket->usesAdvancedWorkflow() || ! $actor->is_enabled || ! $ticket->maintenance
+        if (! app(ModuleManager::class)->enabled('work_orders') || ! $ticket->usesAdvancedWorkflow() || ! $actor->is_enabled || ! $ticket->maintenance
             || ! ($rejection ? ($rejection->ticket_id === $ticket->id && $rejection->checkpoint === $checkpoint && $rejection->status === 'rejected' && ! $rejection->superseded_at) : $ticket->workOrderApprovals()->where('checkpoint', $checkpoint)->where('status', 'rejected')->exists())) {
             return false;
         }
@@ -33,6 +33,7 @@ final class WorkOrderRevisionService
         Validator::make(['reason' => $reason], ['reason' => 'required|string|min:10|max:2000'])->validate();
         DB::transaction(function () use ($ticket, $actor, $rejectionId, $reason, $report): void {
             $locked = Ticket::query()->lockForUpdate()->findOrFail($ticket->id);
+            app(ModuleManager::class)->assertAdvanced($locked);
             $authority = WorkOrderAuthoritySnapshot::lock([$actor->id, $locked->reporter_id]);
             $actor = $authority->user($actor->id);
             $case = TicketMaintenanceCase::query()->lockForUpdate()->findOrFail($locked->id);

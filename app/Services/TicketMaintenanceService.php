@@ -38,6 +38,7 @@ class TicketMaintenanceService
 
     private function locked(Ticket $ticket): Ticket
     {
+        app(ModuleManager::class)->assertTicketEnabled($ticket);
         return Ticket::query()->lockForUpdate()->findOrFail($ticket->id);
     }
 
@@ -112,7 +113,7 @@ class TicketMaintenanceService
     /** A lead may delegate only an approved, unaccepted task within their own hierarchy. */
     public function canDelegate(Ticket $ticket, ?User $actor): bool
     {
-        if (! $actor || ! $actor->is_enabled || ! $ticket->maintenance) {
+        if (! app(ModuleManager::class)->ticketEnabled($ticket) || ! $actor || ! $actor->is_enabled || ! $ticket->maintenance) {
             return false;
         }
         $case = $ticket->maintenance;

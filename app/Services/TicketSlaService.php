@@ -63,6 +63,9 @@ class TicketSlaService
      */
     public function escalateOverdue(): int
     {
+        if (! app(ModuleManager::class)->enabled('tickets')) {
+            return 0;
+        }
         $count = 0;
         foreach (['response', 'resolution'] as $kind) {
             $due = $kind.'_due_at';
@@ -80,6 +83,7 @@ class TicketSlaService
                             $record = TicketMaintenanceCase::query()->lockForUpdate()->find($case->ticket_id);
                             $ticket = $record?->ticket;
                             if (! $record || $record->{$flag} || ! $ticket
+                                || ! app(ModuleManager::class)->ticketEnabled($ticket, app(ModuleManager::class)->lockNewOperations())
                                 || in_array($ticket->status, ['closed', 'cancelled'], true)
                                 || $record->{$due}?->isFuture()
                                 || ($kind === 'response' && $record->responded_at)

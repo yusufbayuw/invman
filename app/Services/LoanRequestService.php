@@ -290,6 +290,7 @@ class LoanRequestService
         $previousStatus = ReservationStatus::tryFrom($activity->status) ?? ReservationStatus::Submitted;
 
         DB::transaction(function () use ($activity, $user) {
+            app(ModuleManager::class)->assertActivityEnabled($activity);
             $activity->update([
                 'status' => ReservationStatus::Cancelled->value,
                 'cancelled_at' => now(),
@@ -317,6 +318,7 @@ class LoanRequestService
         $this->validateChecklistCondition($checklistData);
 
         $changed = DB::transaction(function () use ($activity, $checklistData, $user): int {
+            app(ModuleManager::class)->assertActivityEnabled($activity);
             LoanRequestChecklist::query()->updateOrCreate(
                 ['g004_m008_activity_id' => $activity->id, 'stage' => 'return'],
                 [
@@ -357,6 +359,7 @@ class LoanRequestService
     {
         $modelClass = $this->reservationModelClass($type);
         $activity = DB::transaction(function () use ($checklistData, $modelClass, $reservationId, $type): G004M008Activity {
+            app(ModuleManager::class)->assertLoanType($type);
             $reservation = $modelClass::query()
                 ->with('activity')
                 ->lockForUpdate()
@@ -404,6 +407,7 @@ class LoanRequestService
     {
         $modelClass = $this->reservationModelClass($type);
         $activity = DB::transaction(function () use ($checklistData, $modelClass, $reservationId, $type): G004M008Activity {
+            app(ModuleManager::class)->assertLoanType($type);
             $reservation = $modelClass::query()->with('activity')->lockForUpdate()->findOrFail($reservationId);
             $user = auth()->user();
 
@@ -447,6 +451,7 @@ class LoanRequestService
         $reason = $audit->validateReason($reason);
         $modelClass = $this->reservationModelClass($type);
         DB::transaction(function () use ($audit, $modelClass, $reservationId, $type, $actor, $reason): void {
+            app(ModuleManager::class)->assertLoanType($type);
             $record = $modelClass::query()->with(['activity', 'returnReceipt'])
                 ->lockForUpdate()->findOrFail($reservationId);
             $receipt = $record->returnReceipt;
@@ -482,6 +487,7 @@ class LoanRequestService
         $modelClass = $this->reservationModelClass($type);
 
         DB::transaction(function () use ($modelClass, $reservationId, $type): void {
+            app(ModuleManager::class)->assertLoanType($type);
             $reservation = $modelClass::query()->with(['activity', 'returnReceipt'])->lockForUpdate()->findOrFail($reservationId);
             $receipt = $reservation->returnReceipt;
             $user = auth()->user();
@@ -515,6 +521,10 @@ class LoanRequestService
 
     public function canConfirmReturn(Model $reservation, ?User $user = null): bool
     {
+        if (! app(ModuleManager::class)->loanTypeEnabled($reservation->loanReservationType())) {
+            return false;
+        }
+
         $user ??= auth()->user();
         $receipt = $reservation->returnReceipt;
 
@@ -530,6 +540,10 @@ class LoanRequestService
 
     public function canDecideReservation(Model $reservation, ?User $user = null): bool
     {
+        if (! app(ModuleManager::class)->loanTypeEnabled($reservation->loanReservationType())) {
+            return false;
+        }
+
         $user ??= auth()->user();
 
         return $reservation->status === ReservationStatus::Submitted->value
@@ -539,6 +553,10 @@ class LoanRequestService
 
     public function canCheckoutReservation(Model $reservation, ?User $user = null): bool
     {
+        if (! app(ModuleManager::class)->loanTypeEnabled($reservation->loanReservationType())) {
+            return false;
+        }
+
         $user ??= auth()->user();
 
         return $reservation->status === ReservationStatus::Approved->value
@@ -547,6 +565,10 @@ class LoanRequestService
 
     public function canRecordManagedReturn(Model $reservation, ?User $user = null): bool
     {
+        if (! app(ModuleManager::class)->loanTypeEnabled($reservation->loanReservationType())) {
+            return false;
+        }
+
         $user ??= auth()->user();
 
         return $reservation->status === ReservationStatus::CheckedOut->value
@@ -555,6 +577,10 @@ class LoanRequestService
 
     public function canRequestReservationReturn(Model $reservation, ?User $user = null): bool
     {
+        if (! app(ModuleManager::class)->loanTypeEnabled($reservation->loanReservationType())) {
+            return false;
+        }
+
         $user ??= auth()->user();
 
         return $reservation->status === ReservationStatus::CheckedOut->value
@@ -564,6 +590,10 @@ class LoanRequestService
     /** @return list<string> */
     public function availableQuickActions(Model $reservation, ?User $user = null): array
     {
+        if (! app(ModuleManager::class)->loanTypeEnabled($reservation->loanReservationType())) {
+            return [];
+        }
+
         $user ??= auth()->user();
 
         if (! $user) {
@@ -607,6 +637,7 @@ class LoanRequestService
             ->value('g004_m008_activity_id');
 
         $name = DB::transaction(function () use ($activityId, $assignment, $modelClass, $rejectionReason, $reservationId, $status, $type): string {
+            app(ModuleManager::class)->assertLoanType($type);
             if ($activityId) {
                 G004M008Activity::query()->lockForUpdate()->findOrFail($activityId);
             }
@@ -842,6 +873,9 @@ class LoanRequestService
 
     public function expireStaleHolds(): int
     {
+        if (! app(ModuleManager::class)->anyLoanTypeEnabled()) {
+            return 0;
+        }
         $expired = 0;
 
         G004M008Activity::query()
@@ -865,6 +899,9 @@ class LoanRequestService
         $notified = 0;
 
         foreach (['item', 'room', 'vehicle'] as $type) {
+            if (! app(ModuleManager::class)->loanTypeEnabled($type)) {
+                continue;
+            }
             $modelClass = $this->reservationModelClass($type);
             $modelClass::query()
                 ->whereIn('status', [ReservationStatus::CheckedOut->value, ReservationStatus::ReturnRequested->value])
@@ -899,6 +936,7 @@ class LoanRequestService
 
         $modelClass = $this->reservationModelClass($type);
         DB::transaction(function () use ($modelClass, $reason, $reservationId, $targetStatus, $type, $user): void {
+            app(ModuleManager::class)->assertLoanType($type);
             $reservation = $modelClass::query()->with('activity')->lockForUpdate()->findOrFail($reservationId);
             $from = $reservation->status;
 
@@ -959,6 +997,7 @@ class LoanRequestService
             $locked = G004M008Activity::query()->lockForUpdate()->find($activity->getKey());
 
             if (! $locked
+                || ! app(ModuleManager::class)->activityEnabled($locked, app(ModuleManager::class)->lockNewOperations())
                 || $locked->status !== ReservationStatus::Submitted->value
                 || ! $locked->hold_expires_at
                 || $locked->hold_expires_at->isFuture()) {
@@ -1018,6 +1057,7 @@ class LoanRequestService
         if (! $reservation->isDirty('status')) {
             return;
         }
+        app(ModuleManager::class)->assertLoanType($reservation->loanReservationType());
 
         $from = ReservationStatus::tryFrom($reservation->getOriginal('status'));
         $to = ReservationStatus::tryFrom($reservation->status);

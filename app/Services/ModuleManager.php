@@ -85,6 +85,41 @@ final class ModuleManager
         return $this->enabled('public_schedule') && $this->loanTypeEnabled($type);
     }
 
+    /** Shared boundary for existing activity-level operations and reads. */
+    public function activityEnabled(\App\Models\G004M008Activity $activity, bool $locked = false): bool
+    {
+        $any = false;
+        foreach (['item', 'room', 'vehicle'] as $type) {
+            $enabled = $this->enabled('loans_'.$type, $locked);
+            $any = $any || $enabled;
+            if (! $enabled && $activity->{$type.'_reservation'}()->exists()) {
+                return false;
+            }
+        }
+
+        return $any;
+    }
+
+    public function assertActivityEnabled(\App\Models\G004M008Activity $activity): void
+    {
+        if (! $this->activityEnabled($activity, $this->lockNewOperations())) {
+            throw ValidationException::withMessages(['module' => 'Pengajuan memuat modul yang dinonaktifkan.']);
+        }
+    }
+
+    public function ticketEnabled(Ticket $ticket, bool $locked = false): bool
+    {
+        return $this->enabled('tickets', $locked)
+            && ($this->enabled('work_orders', $locked) || ! $ticket->usesAdvancedWorkflow() || ! $ticket->maintenance()->exists());
+    }
+
+    public function assertTicketEnabled(Ticket $ticket): void
+    {
+        if (! $this->ticketEnabled($ticket, $this->lockNewOperations())) {
+            throw ValidationException::withMessages(['module' => 'Modul tiket atau Work Order dinonaktifkan.']);
+        }
+    }
+
     public function activityEntryEnabled(string $activityId): bool
     {
         if (! $this->anyLoanTypeEnabled()) {

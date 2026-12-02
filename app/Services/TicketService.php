@@ -369,6 +369,7 @@ class TicketService
         }
         $record = DB::transaction(function () use ($ticket, $actor, $asset): Ticket {
             $locked = Ticket::query()->lockForUpdate()->findOrFail($ticket->id);
+            app(ModuleManager::class)->assertTicketEnabled($locked);
             if (! $this->visibility->canManage($actor, $locked)
                 || in_array($locked->status, ['closed', 'cancelled'], true)
                 || $locked->assets()->exists()) {
@@ -393,6 +394,7 @@ class TicketService
     {
         return DB::transaction(function () use ($ticket, $actor, $to, $notes): Ticket {
             $record = Ticket::query()->lockForUpdate()->findOrFail($ticket->id);
+            app(ModuleManager::class)->assertTicketEnabled($record);
             if ($record->maintenance()->exists()) {
                 throw ValidationException::withMessages(['status' => 'Gunakan langkah perawatan V3 untuk tiket ini.']);
             }
@@ -447,6 +449,7 @@ class TicketService
     {
         return DB::transaction(function () use ($ticket, $actor, $userId, $priority): Ticket {
             $record = Ticket::query()->lockForUpdate()->findOrFail($ticket->id);
+            app(ModuleManager::class)->assertTicketEnabled($record);
             if ($record->maintenance()->exists()) {
                 throw ValidationException::withMessages(['assigned_to' => 'Persetujuan dan penugasan ditangani workflow perawatan V3.']);
             }
@@ -492,6 +495,7 @@ class TicketService
         }
 
         return DB::transaction(function () use ($ticket, $actor, $text, $internal): TicketComment {
+            app(ModuleManager::class)->assertTicketEnabled($ticket);
             $comment = $ticket->comments()->create(['user_id' => $actor->id, 'body' => $text, 'is_internal' => $internal]);
             $this->event($ticket, $actor->id, $internal ? 'internal_note' : 'comment', null, null);
             return $comment;
@@ -525,6 +529,7 @@ class TicketService
         }
 
         DB::transaction(function () use ($ticket, $actor, $validated, $comment): void {
+            app(ModuleManager::class)->assertTicketEnabled($ticket);
             foreach ($validated as $file) {
                 $ticket->attachments()->create([
                     'uploaded_by' => $actor->id,
@@ -599,6 +604,9 @@ class TicketService
 
     private function notifyTeam(Ticket $ticket): void
     {
+        if (! app(ModuleManager::class)->ticketEnabled($ticket)) {
+            return;
+        }
         $ticket->loadMissing('management');
         $users = $ticket->management?->users ?? collect();
         if ($users->isNotEmpty()) {
