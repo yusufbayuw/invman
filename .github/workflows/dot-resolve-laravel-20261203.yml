@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f0e20180edf5e389af4f255de2d20c5cfc93c0a2
+          ref: bc7d19c03521016b2c748721a5f0d1d5f89567d5
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
@@ -23,8 +23,8 @@ jobs:
         env:
           COMPOSER_NO_INTERACTION: '1'
         run: |
-          test "$(git rev-parse HEAD)" = 'f0e20180edf5e389af4f255de2d20c5cfc93c0a2'
-          composer update laravel/framework:12.74.0 --with-all-dependencies --minimal-changes --no-install --no-plugins --no-scripts --no-interaction
+          test "$(git rev-parse HEAD)" = 'bc7d19c03521016b2c748721a5f0d1d5f89567d5'
+          composer update laravel/framework:12.75.0 --with-all-dependencies --minimal-changes --no-install --no-plugins --no-scripts --no-interaction
           composer validate --no-check-publish
           composer audit --locked --no-dev --abandoned=ignore --format=table
           git diff --exit-code -- composer.json
@@ -32,7 +32,7 @@ jobs:
           sha256sum composer.lock > composer.lock.SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: invman-laravel-12-74-0-lock
+          name: invman-laravel-12-75-0-lock
           path: |
             composer.lock
             composer.lock.SHA256SUMS
