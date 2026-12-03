@@ -6,6 +6,13 @@
         </p>
     </x-filament::section>
 
+    @error('module')
+        <div role="alert" class="space-y-1 rounded-lg bg-danger-50 p-4 text-sm text-danger-700 dark:bg-danger-950 dark:text-danger-300">
+            <p>{{ $message }}</p>
+            <a href="{{ $this->getUrl() }}" class="font-semibold underline">Muat ulang halaman</a>
+        </div>
+    @enderror
+
     <form wire:submit="save" class="space-y-6">
         {{ $this->form }}
         <div class="flex justify-end">

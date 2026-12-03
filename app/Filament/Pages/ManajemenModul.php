@@ -8,6 +8,7 @@ use Filament\Forms\Components\Toggle;
 use Filament\Forms\Form;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Livewire\Attributes\Locked;
 
 class ManajemenModul extends Page implements \Filament\Forms\Contracts\HasForms
 {
@@ -21,6 +22,9 @@ class ManajemenModul extends Page implements \Filament\Forms\Contracts\HasForms
 
     public ?array $data = [];
 
+    #[Locked]
+    public array $savedConfiguration = [];
+
     public static function canAccess(): bool
     {
         return app(ModuleManager::class)->canManage(auth()->user());
@@ -29,7 +33,8 @@ class ManajemenModul extends Page implements \Filament\Forms\Contracts\HasForms
     public function mount(): void
     {
         abort_unless(static::canAccess(), 403);
-        $this->form->fill(app(ModuleManager::class)->configuration());
+        $this->savedConfiguration = app(ModuleManager::class)->configuration();
+        $this->form->fill($this->savedConfiguration);
     }
 
     public function hydrate(): void
@@ -88,7 +93,7 @@ class ManajemenModul extends Page implements \Filament\Forms\Contracts\HasForms
                 $settings[$key] = (bool) $state[$key];
             }
         }
-        $manager->save(auth()->user(), $settings);
+        $manager->save(auth()->user(), $settings, $this->savedConfiguration);
         Notification::make()->title('Pengaturan modul disimpan')->success()->send();
         $this->redirect(static::getUrl());
     }

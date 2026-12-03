@@ -94,6 +94,51 @@ class ModuleManagerTest extends TestCase
         \Livewire\Livewire::test(ManajemenModul::class)->assertForbidden();
     }
 
+    public function test_two_module_page_snapshots_cannot_overwrite_a_newer_save(): void
+    {
+        $firstAdmin = $this->admin();
+        $secondAdmin = $this->admin();
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        $this->actingAs($firstAdmin);
+        $firstTab = \Livewire\Livewire::test(ManajemenModul::class)
+            ->assertSet('data.loans', true)
+            ->set('data.loans', false);
+
+        $this->actingAs($secondAdmin);
+        $secondTab = \Livewire\Livewire::test(ManajemenModul::class)
+            ->assertSet('data.loans', true)
+            ->set('data.inventory', false);
+
+        $this->actingAs($firstAdmin);
+        $firstTab->call('save')->assertHasNoErrors();
+
+        $this->actingAs($secondAdmin);
+        $secondTab->call('save');
+
+        $manager = app(ModuleManager::class);
+        $this->assertFalse($manager->requested('loans'), 'A stale form must not re-enable the other administrator’s module.');
+        $this->assertTrue($manager->requested('inventory'), 'A stale save must apply none of its changes.');
+        $this->assertDatabaseCount('module_setting_audits', 1);
+        $this->assertDatabaseHas('module_setting_audits', [
+            'actor_id' => $firstAdmin->id, 'module' => 'loans', 'previous_enabled' => true, 'enabled' => false,
+        ]);
+        $secondTab->assertHasErrors(['module'])->assertSee('Muat ulang halaman');
+
+        \Livewire\Livewire::test(ManajemenModul::class)
+            ->assertSet('data.loans', false)
+            ->set('data.inventory', false)
+            ->call('save')
+            ->assertHasNoErrors();
+
+        $this->assertFalse($manager->requested('loans'));
+        $this->assertFalse($manager->requested('inventory'));
+        $this->assertDatabaseCount('module_setting_audits', 2);
+        $this->assertDatabaseHas('module_setting_audits', [
+            'actor_id' => $secondAdmin->id, 'module' => 'inventory', 'previous_enabled' => true, 'enabled' => false,
+        ]);
+    }
+
     public function test_all_loan_children_disabled_blocks_new_event_and_activity(): void
     {
         $admin = $this->admin();
