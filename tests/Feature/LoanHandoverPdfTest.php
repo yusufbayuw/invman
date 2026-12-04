@@ -87,6 +87,7 @@ class LoanHandoverPdfTest extends TestCase
         $url = $this->url('room', $reservation->id);
 
         $this->get($url)->assertRedirect();
+        $this->get($url.'?preview=1')->assertRedirect();
         $this->actingAs($outsider)->get($url)->assertNotFound();
         $this->actingAs($borrower)->get($this->url('vehicle', $reservation->id))->assertNotFound();
         $this->actingAs($borrower)->get('/pinjam/bukti/room/not-a-uuid/pdf')->assertNotFound();
@@ -98,6 +99,25 @@ class LoanHandoverPdfTest extends TestCase
         $this->assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
         $this->assertStringContainsString('attachment', (string) $response->headers->get('Content-Disposition'));
         $this->actingAs($manager)->get($url)->assertOk();
+
+        $previewUrl = $url.'?preview=1';
+        $preview = $this->actingAs($borrower)->get($previewUrl)
+            ->assertOk()->assertHeader('Content-Type', 'application/pdf')
+            ->assertHeader('X-Frame-Options', 'SAMEORIGIN');
+        $this->assertStringContainsString('inline', (string) $preview->headers->get('Content-Disposition'));
+        $this->assertStringContainsString('no-store', (string) $preview->headers->get('Cache-Control'));
+        $this->assertStringStartsWith('%PDF-', (string) $preview->getContent());
+        $this->actingAs($outsider)->get($previewUrl)->assertNotFound();
+
+        $admin = User::factory()->create(['is_enabled' => true]);
+        $admin->assignRole(config('role.admin'));
+        $modules = app(\App\Services\ModuleManager::class);
+        $modules->save($admin, ['rooms' => false]);
+        $this->actingAs($borrower)->get($url)->assertNotFound();
+        $this->actingAs($borrower)->get($previewUrl)->assertNotFound();
+        $this->actingAs($admin)->get($previewUrl)->assertNotFound();
+        $modules->save($admin, ['rooms' => true]);
+        $this->actingAs($borrower)->get($previewUrl)->assertOk();
     }
 
     public function test_complete_evidence_displays_real_roles_times_condition_and_notes(): void
@@ -324,12 +344,18 @@ class LoanHandoverPdfTest extends TestCase
         [$borrower, , , $reservation] = $this->room(ReservationStatus::CheckedOut->value);
         Livewire::withQueryParams(['type' => 'room', 'reservation' => $reservation->id])
             ->actingAs($borrower)->test(PeminjamanSerahTerima::class)
-            ->assertSee('Bukti PDF');
+            ->assertSee('Lihat Bukti PDF')
+            ->mountAction('downloadHandoverPdf')
+            ->assertSee('Pratinjau Bukti Serah-Terima')
+            ->assertSee('Unduh PDF');
 
         $component = Livewire::actingAs($borrower)->test(PeminjamanSaya::class);
         $record = $component->instance()->getTableRecords()
             ->firstWhere('reservation_id', $reservation->id);
         $this->assertNotNull($record);
-        $component->assertTableActionVisible('download_handover_pdf', $record);
+        $component->assertTableActionVisible('download_handover_pdf', $record)
+            ->mountTableAction('download_handover_pdf', $record)
+            ->assertSee('Pratinjau Bukti Serah-Terima')
+            ->assertSee('Unduh PDF');
     }
 }

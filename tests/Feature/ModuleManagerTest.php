@@ -68,6 +68,7 @@ class ModuleManagerTest extends TestCase
         $this->assertFalse(\App\Filament\Public\Widgets\LoanScheduleStats::canView());
         $this->get($room->publicScheduleUrl())->assertNotFound();
         $this->get($room->qrCodePdfUrl())->assertNotFound();
+        $this->get($room->qrCodePdfUrl().'?preview=1')->assertNotFound();
         $this->get('/')->assertOk()->assertDontSee('Ruangan yang dirahasiakan');
 
         $this->assertTrue(ManajemenModul::canAccess());
