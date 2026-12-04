@@ -244,6 +244,31 @@ class TicketMaintenanceV3Test extends TestCase
         $this->assertStringContainsString('private', $response->headers->get('Cache-Control'));
     }
 
+    public function test_maintenance_pdf_hides_disabled_linked_assets_without_erasing_history(): void
+    {
+        $d = $this->context();
+        $admin = User::factory()->create(['is_enabled' => true]);
+        $admin->assignRole(config('role.admin'));
+        $modules = app(\App\Services\ModuleManager::class);
+        $ticket = $d['ticket'];
+        $assetLabel = $d['room']->name.' (room #'.$d['room']->id.')';
+        $render = fn () => view('pdf.tickets.maintenance', [
+            'ticket' => $ticket->fresh()->load('assets'),
+        ])->render();
+
+        $this->assertStringContainsString($assetLabel, $render());
+        $modules->save($admin, ['rooms' => false]);
+        $this->assertStringNotContainsString($assetLabel, $render());
+        $this->assertStringContainsString('Tidak ada inventaris yang ditampilkan', $render());
+        $this->assertSame(1, $ticket->assets()->count());
+        $this->assertTrue(app(TicketAssetSafetyService::class)->isBlocked('room', $d['room']->id));
+        $this->actingAs($d['reporter'])->get(route('tickets.maintenance.pdf', ['ticket' => $ticket->id]))
+            ->assertOk()->assertHeader('Content-Type', 'application/pdf');
+
+        $modules->save($admin, ['rooms' => true]);
+        $this->assertStringContainsString($assetLabel, $render());
+    }
+
     public function test_sla_business_calendar_and_escalations_are_idempotent(): void
     {
         $d = $this->context();

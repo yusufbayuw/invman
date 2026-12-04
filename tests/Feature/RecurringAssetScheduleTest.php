@@ -83,6 +83,31 @@ class RecurringAssetScheduleTest extends TestCase
         $this->assertSame('active', $modules->state('recurring'));
     }
 
+    public function test_recurring_asset_type_options_hide_disabled_modules_even_for_super_admin(): void
+    {
+        $this->seed(RoleSeeder::class);
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        $admin = User::factory()->create(['is_enabled' => true]);
+        $admin->assignRole(config('role.admin'));
+        $this->actingAs($admin);
+        $modules = app(\App\Services\ModuleManager::class);
+        $room = $this->assets()[1];
+        $schedule = $this->schedule($room);
+
+        $this->assertArrayHasKey(G003M006Room::class, RecurringAssetScheduleResource::assetTypeOptions());
+        $modules->save($admin, ['rooms' => false]);
+        $options = RecurringAssetScheduleResource::assetTypeOptions();
+        $this->assertArrayNotHasKey(G003M006Room::class, $options);
+        $this->assertArrayHasKey(G002M007Item::class, $options);
+        $this->assertArrayHasKey(G008M017Vehicle::class, $options);
+        $this->assertFalse(RecurringAssetScheduleResource::getEloquentQuery()->whereKey($schedule->id)->exists());
+        $this->assertTrue($schedule->fresh()->is_active);
+
+        $modules->save($admin, ['rooms' => true]);
+        $this->assertArrayHasKey(G003M006Room::class, RecurringAssetScheduleResource::assetTypeOptions());
+        $this->assertTrue(RecurringAssetScheduleResource::getEloquentQuery()->whereKey($schedule->id)->exists());
+    }
+
     public function test_all_asset_options_and_locked_availability_reject_routine_conflicts(): void
     {
         [$item, $room, $vehicle] = $assets = $this->assets();
