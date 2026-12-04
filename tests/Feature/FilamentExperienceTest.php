@@ -7,6 +7,7 @@ use App\Filament\Resources\G002M007ItemResource;
 use App\Filament\Resources\G002M015ItemInstanceResource;
 use App\Filament\Resources\G002M007ItemResource\RelationManagers\ItemInstanceRelationManager;
 use App\Filament\Resources\G002M007ItemResource\Pages\EditG002M007Item;
+use App\Filament\Resources\G002M007ItemResource\Pages\ViewG002M007Item;
 use App\Filament\Resources\G004M008ActivityResource;
 use App\Filament\Widgets\RecentLoanRequests;
 use App\Models\G001M001Unit;
@@ -69,9 +70,9 @@ class FilamentExperienceTest extends TestCase
         $this->assertSame($item->name, (string) $itemResults->first()->title);
     }
 
-    public function test_item_instance_relation_manager_renders_view_and_edit_links(): void
+    public function test_item_instance_relation_manager_renders_detail_link_and_native_edit_modal(): void
     {
-        [$facility, , , , $item] = $this->fixtures();
+        [$facility, $sarpras, , , $item] = $this->fixtures();
         $instance = G002M015ItemInstance::query()->create([
             'g002_m007_item_id' => $item->id,
             'g001_m001_unit_id' => $item->g001_m001_unit_id,
@@ -83,14 +84,34 @@ class FilamentExperienceTest extends TestCase
 
         Filament::setCurrentPanel(Filament::getPanel('admin'));
 
+        // The current relation manager uses a native edit modal, not an edit URL.
+        // A view-only parent remains read-only even for an authorized facility user.
         Livewire::actingAs($facility)
             ->test(ItemInstanceRelationManager::class, [
-                'ownerRecord' => $item,
+                'ownerRecord' => $item->fresh(),
+                'pageClass' => ViewG002M007Item::class,
+            ])
+            ->assertOk()
+            ->assertSee(G002M015ItemInstanceResource::getUrl('view', ['record' => $instance]))
+            ->assertTableActionHidden('edit', $instance);
+
+        $component = Livewire::actingAs($sarpras)
+            ->test(ItemInstanceRelationManager::class, [
+                'ownerRecord' => $item->fresh(),
                 'pageClass' => EditG002M007Item::class,
             ])
             ->assertOk()
             ->assertSee(G002M015ItemInstanceResource::getUrl('view', ['record' => $instance]))
-            ->assertSee(G002M015ItemInstanceResource::getUrl('edit', ['record' => $instance]));
+            ->assertTableActionVisible('edit', $instance);
+
+        $component->callTableAction('edit', $instance, data: [
+            'name' => 'Proyektor Rapat 01 diperbarui',
+            'code' => $instance->code,
+            'is_available' => true,
+            'is_borrowable' => true,
+        ])->assertHasNoTableActionErrors();
+        $this->assertSame('Proyektor Rapat 01 diperbarui', $instance->fresh()->name);
+        $this->assertSame($item->id, $instance->fresh()->g002_m007_item_id);
     }
 
     private function fixtures(): array
