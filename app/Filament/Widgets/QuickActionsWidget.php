@@ -43,7 +43,7 @@ class QuickActionsWidget extends Widget implements HasActions, HasForms
     {
         $user = auth()->user();
 
-        return app(\App\Services\ModuleManager::class)->state('loans') !== 'inactive'
+        return app(\App\Services\ModuleManager::class)->anyLoanTypeEnabled()
             && $user && ($user->isFacility() || $user->isSarpras() || $user->isAssetManager());
     }
 
@@ -335,7 +335,7 @@ class QuickActionsWidget extends Widget implements HasActions, HasForms
             default => null,
         };
 
-        if (! $model || blank($arguments['reservation_id'] ?? null)) {
+        if (! $model || ! app(\App\Services\ModuleManager::class)->loanTypeEnabled($arguments['type']) || blank($arguments['reservation_id'] ?? null)) {
             return null;
         }
 

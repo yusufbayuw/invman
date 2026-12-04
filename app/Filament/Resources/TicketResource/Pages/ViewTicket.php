@@ -71,6 +71,7 @@ class ViewTicket extends ViewRecord
             Actions\Action::make('linkAsset')
                 ->label('Hubungkan Inventaris')->icon('heroicon-o-link')
                 ->visible(fn (): bool => app(TicketVisibility::class)->canManage(auth()->user(), $this->getRecord())
+                    && app(TicketService::class)->assetTypeOptions() !== []
                     && ! in_array($this->getRecord()->status, ['closed', 'cancelled'], true)
                     && ! $this->getRecord()->assets()->exists())
                 ->form(TicketResource::assetSearchFields())

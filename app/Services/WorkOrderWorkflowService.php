@@ -209,7 +209,7 @@ final class WorkOrderWorkflowService
 
     public function canDecide(WorkOrderApproval $approval, User $user, ?WorkOrderAuthoritySnapshot $authority = null): bool
     {
-        if (! $user->is_enabled || $approval->status !== 'pending' || $approval->superseded_at) {
+        if (! app(ModuleManager::class)->enabled('work_orders') || ! $user->is_enabled || $approval->status !== 'pending' || $approval->superseded_at) {
             return false;
         }
         if ($approval->checkpoint === 'start' && $approval->ticket->status !== 'open') {
@@ -249,7 +249,7 @@ final class WorkOrderWorkflowService
 
     private function hasPendingDecision(WorkOrderApproval $approval): bool
     {
-        if ($approval->status !== 'pending' || $approval->superseded_at) {
+        if (! app(ModuleManager::class)->enabled('work_orders') || $approval->status !== 'pending' || $approval->superseded_at) {
             return false;
         }
         $ticket = $approval->ticket;
@@ -278,6 +278,7 @@ final class WorkOrderWorkflowService
         }
         DB::transaction(function () use ($approval, $user, $approved, $notes, $expectedEstimateId, $overrideReason): void {
             $ticket = Ticket::query()->lockForUpdate()->findOrFail($approval->ticket_id);
+            app(ModuleManager::class)->assertAdvanced($ticket);
             $locked = WorkOrderApproval::query()->lockForUpdate()->findOrFail($approval->id);
             $locked->setRelation('ticket', $ticket);
             $subjectId = $locked->target_user_id ?: ($locked->candidate_user_ids[0] ?? null);
@@ -351,7 +352,7 @@ final class WorkOrderWorkflowService
     /** Apply the same current authority boundary to list/detail/files as decisions. */
     public function scopeEligibleCandidates(Builder $query, User $user): Builder
     {
-        if (! $user->is_enabled) {
+        if (! app(ModuleManager::class)->enabled('work_orders') || ! $user->is_enabled) {
             return $query->whereRaw('1=0');
         }
 
@@ -503,6 +504,7 @@ final class WorkOrderWorkflowService
         $expectedCandidates ??= $this->candidateFingerprint($approval);
         DB::transaction(function () use ($approval, $admin, $replacement, $reason, $expectedCandidates): void {
             $ticket = Ticket::query()->lockForUpdate()->findOrFail($approval->ticket_id);
+            app(ModuleManager::class)->assertAdvanced($ticket);
             $locked = WorkOrderApproval::query()->lockForUpdate()->findOrFail($approval->id);
             $authority = WorkOrderAuthoritySnapshot::lock([$admin->id, $replacement->id, $ticket->reporter_id], [$locked->job_title_id]);
             $admin = $authority->user($admin->id);

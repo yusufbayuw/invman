@@ -85,7 +85,7 @@ class LoanNotificationService
         ReservationStatus $from,
         ReservationStatus $to,
     ): void {
-        if ($from === $to) {
+        if (! app(ModuleManager::class)->activityEnabled($activity) || $from === $to) {
             return;
         }
 
@@ -134,6 +134,9 @@ class LoanNotificationService
         ReservationStatus $from,
         ReservationStatus $to,
     ): void {
+        if (! app(ModuleManager::class)->activityEnabled($activity)) {
+            return;
+        }
         $activity->loadMissing('user');
 
         if ($activity->user) {
@@ -177,6 +180,9 @@ class LoanNotificationService
 
     public function overdue(string $type, Model $reservation): void
     {
+        if (! app(ModuleManager::class)->loanTypeEnabled($type)) {
+            return;
+        }
         $activity = $reservation->activity;
         if (! $activity) {
             return;

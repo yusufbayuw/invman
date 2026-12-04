@@ -43,7 +43,7 @@ class PeminjamanSerahTerima extends Page implements HasForms
     {
         $user = auth()->user();
 
-        return (bool) ($user && ($user->isFacility() || $user->isSarpras() || $user->isAssetManager()));
+        return app(\App\Services\ModuleManager::class)->anyLoanTypeEnabled() && (bool) ($user && ($user->isFacility() || $user->isSarpras() || $user->isAssetManager()));
     }
 
     public function mount(): void
@@ -247,6 +247,18 @@ class PeminjamanSerahTerima extends Page implements HasForms
     protected function getHeaderActions(): array
     {
         return [
+            Actions\Action::make('confirmReturn')
+                ->label('Konfirmasi Pengembalian')
+                ->icon('heroicon-o-check-badge')
+                ->color('success')
+                ->visible(fn (): bool => $this->canConfirmReturn())
+                ->requiresConfirmation()
+                ->modalDescription('Pastikan kondisi fisik dan bukti pengembalian telah diperiksa. Konfirmasi memerlukan pihak kedua.')
+                ->action(function (): void {
+                    $reservation = $this->reservation();
+                    app(LoanRequestService::class)->confirmReturn($this->type, (string) $reservation->getKey());
+                    Notification::make()->title('Pengembalian berhasil dikonfirmasi')->success()->send();
+                }),
             Actions\Action::make('downloadHandoverPdf')
                 ->label('Unduh Bukti PDF')
                 ->icon('heroicon-o-document-arrow-down')
@@ -287,47 +299,40 @@ class PeminjamanSerahTerima extends Page implements HasForms
                     app(LoanCheckoutService::class)->fallback($this->type, $this->reservationId, $data);
                     Notification::make()->title('Penyerahan khusus dicatat dengan alasan')->warning()->send();
                 }),
-            Actions\Action::make('overrideReturn')
-                ->label('Override Konfirmasi Pengembalian')
-                ->icon('heroicon-o-shield-exclamation')
-                ->color('warning')
-                ->visible(function (): bool {
-                    $reservation = $this->reservation();
-                    $actor = auth()->user();
-                    return $actor !== null
-                        && $reservation->status === ReservationStatus::ReturnRequested->value
-                        && $reservation->returnReceipt !== null
-                        && $reservation->returnChecklists()->exists()
-                        && $actor->managesReservation($reservation)
-                        && app(\App\Services\HierarchyOverrideService::class)->can(
-                            $actor, $reservation->activity?->user,
-                            $reservation->activity?->g001_m001_unit_id,
+            Actions\ActionGroup::make([
+                Actions\Action::make('overrideReturn')
+                    ->label('Override Konfirmasi Pengembalian')
+                    ->icon('heroicon-o-shield-exclamation')
+                    ->color('warning')
+                    ->visible(function (): bool {
+                        $reservation = $this->reservation();
+                        $actor = auth()->user();
+                        return $actor !== null
+                            && $reservation->status === ReservationStatus::ReturnRequested->value
+                            && $reservation->returnReceipt !== null
+                            && $reservation->returnChecklists()->exists()
+                            && $actor->managesReservation($reservation)
+                            && app(\App\Services\HierarchyOverrideService::class)->can(
+                                $actor, $reservation->activity?->user,
+                                $reservation->activity?->g001_m001_unit_id,
+                            );
+                    })
+                    ->modalDescription('Tindakan ini menuntaskan administrasi pengembalian tanpa memalsukan konfirmasi peminjam. Checklist fisik dan alasan wajib tersedia.')
+                    ->form([
+                        Forms\Components\Textarea::make('reason')->label('Alasan override dan hasil pemeriksaan fisik')
+                            ->required()->minLength(10)->maxLength(2000),
+                    ])
+                    ->action(function (array $data): void {
+                        app(LoanRequestService::class)->confirmReturnOverride(
+                            $this->type, $this->reservationId, auth()->user(), $data['reason'],
                         );
-                })
-                ->modalDescription('Tindakan ini menuntaskan administrasi pengembalian tanpa memalsukan konfirmasi peminjam. Checklist fisik dan alasan wajib tersedia.')
-                ->form([
-                    Forms\Components\Textarea::make('reason')->label('Alasan override dan hasil pemeriksaan fisik')
-                        ->required()->minLength(10)->maxLength(2000),
-                ])
-                ->action(function (array $data): void {
-                    app(LoanRequestService::class)->confirmReturnOverride(
-                        $this->type, $this->reservationId, auth()->user(), $data['reason'],
-                    );
-                    Notification::make()->title('Pengembalian dengan override tercatat')->warning()->send();
-                }),
-            Actions\Action::make('confirmReturn')
-                ->label('Konfirmasi Pengembalian')
-                ->icon('heroicon-o-check-badge')
-                ->color('warning')
-                ->visible(fn (): bool => app(LoanRequestService::class)
-                    ->canConfirmReturn($this->reservation()))
-                ->requiresConfirmation()
-                ->modalDescription('Pastikan kondisi fisik dan bukti pengembalian telah diperiksa. Konfirmasi memerlukan pihak kedua.')
-                ->action(function (): void {
-                    $reservation = $this->reservation();
-                    app(LoanRequestService::class)->confirmReturn($this->type, (string) $reservation->getKey());
-                    Notification::make()->title('Pengembalian berhasil dikonfirmasi')->success()->send();
-                }),
+                        Notification::make()->title('Pengembalian dengan override tercatat')->warning()->send();
+                    }),
+            ])
+                ->label('Tindakan lainnya')
+                ->button()
+                ->outlined()
+                ->color('gray'),
         ];
     }
 
@@ -349,10 +354,35 @@ class PeminjamanSerahTerima extends Page implements HasForms
             ->success()->send();
     }
 
+    private function canConfirmReturn(?Model $reservation = null): bool
+    {
+        return app(LoanRequestService::class)->canConfirmReturn($reservation ?? $this->reservation());
+    }
+
+    private function nextReturnRole(Model $reservation): ?string
+    {
+        $receipt = $reservation->returnReceipt;
+
+        if ($reservation->status !== ReservationStatus::ReturnRequested->value || ! $receipt || $receipt->completed_at !== null) {
+            return null;
+        }
+
+        if ($receipt->borrower_confirmed_at !== null && $receipt->manager_confirmed_at === null) {
+            return 'Pengelola aset';
+        }
+
+        if ($receipt->manager_confirmed_at !== null && $receipt->borrower_confirmed_at === null) {
+            return 'Peminjam (unit pemohon)';
+        }
+
+        return null;
+    }
+
     protected function getViewData(): array
     {
         $reservation = $this->reservation();
         $qr = app(LoanHandoverQrService::class);
+        $nextReturnRole = $this->nextReturnRole($reservation);
 
         return [
             'record' => $reservation,
@@ -362,6 +392,8 @@ class PeminjamanSerahTerima extends Page implements HasForms
             'canBeginReturn' => $this->canBeginReturn(),
             'canBeginCheckout' => $this->canBeginCheckout(),
             'outboundReceipt' => $reservation->outboundReceipt,
+            'nextReturnRole' => $nextReturnRole,
+            'canConfirmReturn' => $nextReturnRole !== null && $this->canConfirmReturn($reservation),
             'statusLabel' => ReservationStatus::tryFrom($reservation->status)?->label() ?? $reservation->status,
         ];
     }

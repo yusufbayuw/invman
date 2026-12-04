@@ -20,7 +20,7 @@ Route::get('/tiket/lapor/barang/{item}', function (G002M015ItemInstance $item) {
     abort_unless($service->canCreate(auth()->user())
         && $service->assetOptionLabel('item_instance', $item->id, auth()->user()) !== null, 403);
     return redirect(TicketResource::getUrl('create', [
-        'location' => $item->room?->name ?: $item->name,
+        'location' => ($service->assetTypeAvailable('room') ? $item->room?->name : null) ?: $item->name,
         'asset_type' => 'item_instance',
         'asset_id' => $item->id,
     ]));
@@ -49,7 +49,7 @@ Route::get('/tiket/qr/barang/{item}', function (G002M015ItemInstance $item) {
 // Existing room QR opens the public room page, with a safe logged-in report shortcut.
 Route::get('/tiket/lapor/ruangan/{room:qr_uuid}', function (G003M006Room $room) {
     $service = app(TicketService::class);
-    abort_unless($service->canCreate(auth()->user()), 403);
+    abort_unless($service->canCreate(auth()->user()) && $service->assetTypeAvailable('room'), 403);
     $allowed = $service->assetOptionLabel('room', $room->id, auth()->user()) !== null;
     return redirect(TicketResource::getUrl('create', array_filter([
         'location' => $room->name,

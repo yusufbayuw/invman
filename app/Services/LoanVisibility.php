@@ -14,8 +14,15 @@ final class LoanVisibility
      */
     public function activities(Builder $query, ?User $user): Builder
     {
-        if (! $user) {
+        $modules = app(ModuleManager::class);
+        if (! $user || ! $modules->anyLoanTypeEnabled()) {
             return $query->whereRaw('1 = 0');
+        }
+        // A mixed activity is not readable while it contains a disabled type.
+        foreach (['item', 'room', 'vehicle'] as $type) {
+            if (! $modules->loanTypeEnabled($type)) {
+                $query->whereDoesntHave($type.'_reservation');
+            }
         }
 
         if ($user->isFacility()) {
@@ -55,7 +62,7 @@ final class LoanVisibility
 
     public function reservations(Builder $query, ?User $user, string $relation): Builder
     {
-        if (! $user) {
+        if (! $user || ! app(ModuleManager::class)->loanTypeEnabled($relation)) {
             return $query->whereRaw('1 = 0');
         }
 

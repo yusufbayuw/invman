@@ -62,6 +62,14 @@ class Ticket extends Model
     public function workOrderMaterials(): HasMany { return $this->hasMany(WorkOrderMaterialLine::class, 'ticket_id'); }
     public function materialPurchaseOrders(): HasMany { return $this->hasMany(WorkOrderMaterialOrder::class, 'ticket_id'); }
     public function assets(): HasMany { return $this->hasMany(TicketAssetLink::class); }
+
+    /** Presentation-only filter. Retain internal asset links for safety and audit. */
+    public function visibleAssets(): HasMany
+    {
+        $types = array_keys(app(\App\Services\TicketService::class)->assetTypeOptions());
+
+        return $this->assets()->whereIn('asset_type', $types);
+    }
     public function comments(): HasMany { return $this->hasMany(TicketComment::class); }
     public function attachments(): HasMany { return $this->hasMany(TicketAttachment::class); }
     public function visibleComments(): HasMany

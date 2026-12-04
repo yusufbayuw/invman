@@ -78,7 +78,16 @@ class TicketMaintenanceV3Test extends TestCase
         $this->assertNotNull($simple->maintenance);
         $this->assertFalse($simple->workOrderApprovals()->exists());
         $handling = app(\App\Services\WorkOrderHandlingService::class);
-        $handling->recordPlan($d['ticket'], $d['facility'], 'repair', 'internal', null, null, 'Perbaikan internal tetap berjalan.');
+        $this->actingAs($admin);
+        $this->assertFalse(\App\Filament\Resources\TicketResource::canView($d['ticket']));
+        $this->assertTrue(\App\Filament\Resources\TicketResource::canView($simple));
+        try {
+            $handling->recordPlan($d['ticket'], $d['facility'], 'repair', 'internal', null, null, 'Perbaikan internal saat modul mati.');
+            $this->fail('Disabled advanced workflow accepted');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('module', $exception->errors());
+        }
+        $this->assertFalse($d['ticket']->handlingPlan()->exists());
         try {
             $handling->recordPlan($simple, $d['facility'], 'repair', 'internal', null, null, 'Percobaan Work Order sederhana.');
             $this->fail('Advanced action accepted on simple ticket');
@@ -88,7 +97,7 @@ class TicketMaintenanceV3Test extends TestCase
         $this->assertFalse($simple->handlingPlan()->exists());
 
         $modules->save($admin, ['tickets' => false]);
-        $this->assertSame('draining', $modules->state('tickets'));
+        $this->assertSame('inactive', $modules->state('tickets'));
         $this->assertFalse(app(TicketService::class)->canCreate($d['reporter']));
         try {
             app(TicketService::class)->open($d['reporter'], $data);
@@ -98,8 +107,20 @@ class TicketMaintenanceV3Test extends TestCase
         }
         $this->assertTrue(app(TicketAssetSafetyService::class)->isBlocked('room', $room->id));
         $this->actingAs($d['reporter']);
-        $this->assertTrue(\App\Filament\Resources\TicketResource::canViewAny());
+        $this->assertFalse(\App\Filament\Resources\TicketResource::canViewAny());
+        $this->actingAs($admin);
+        $this->assertFalse(\App\Filament\Resources\TicketResource::shouldRegisterNavigation());
+        $this->assertFalse(\App\Filament\Resources\TicketResource::canView($simple));
         $maintenance = app(TicketMaintenanceService::class);
+        try {
+            $maintenance->approve($simple, $d['facility'], $d['technician']->id);
+            $this->fail('Disabled ticket maintenance accepted');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('module', $exception->errors());
+        }
+        $this->assertSame('open', $simple->fresh()->status);
+        $this->assertTrue(app(TicketAssetSafetyService::class)->isBlocked('room', $room->id));
+        $modules->save($admin, ['tickets' => true]);
         $maintenance->approve($simple, $d['facility'], $d['technician']->id);
         $maintenance->accept($simple, $d['technician']);
         $maintenance->finish($simple, $d['technician'], 'Pipa retak dan bocor.', 'Ganti pipa dan periksa sambungan.', [], 'complete');
@@ -221,6 +242,31 @@ class TicketMaintenanceV3Test extends TestCase
         $this->assertStringStartsWith('%PDF', $response->baseResponse->getContent());
         $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
         $this->assertStringContainsString('private', $response->headers->get('Cache-Control'));
+    }
+
+    public function test_maintenance_pdf_hides_disabled_linked_assets_without_erasing_history(): void
+    {
+        $d = $this->context();
+        $admin = User::factory()->create(['is_enabled' => true]);
+        $admin->assignRole(config('role.admin'));
+        $modules = app(\App\Services\ModuleManager::class);
+        $ticket = $d['ticket'];
+        $assetLabel = $d['room']->name.' (room #'.$d['room']->id.')';
+        $render = fn () => view('pdf.tickets.maintenance', [
+            'ticket' => $ticket->fresh()->load('assets'),
+        ])->render();
+
+        $this->assertStringContainsString($assetLabel, $render());
+        $modules->save($admin, ['rooms' => false]);
+        $this->assertStringNotContainsString($assetLabel, $render());
+        $this->assertStringContainsString('Tidak ada inventaris yang ditampilkan', $render());
+        $this->assertSame(1, $ticket->assets()->count());
+        $this->assertTrue(app(TicketAssetSafetyService::class)->isBlocked('room', $d['room']->id));
+        $this->actingAs($d['reporter'])->get(route('tickets.maintenance.pdf', ['ticket' => $ticket->id]))
+            ->assertOk()->assertHeader('Content-Type', 'application/pdf');
+
+        $modules->save($admin, ['rooms' => true]);
+        $this->assertStringContainsString($assetLabel, $render());
     }
 
     public function test_sla_business_calendar_and_escalations_are_idempotent(): void

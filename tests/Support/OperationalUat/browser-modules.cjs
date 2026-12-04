@@ -119,6 +119,15 @@ async function saveState(page, states) {
         await admin.page.screenshot({ path: path.join(out, 'modules-disabled.png'), fullPage: true });
         await open(admin.page, '/admin/ajukan-peminjaman', 403);
         await open(admin.page, '/admin/tiket/create', 403);
+        await open(admin.page, '/admin/tiket', 403);
+        await open(admin.page, '/admin/activity', 403);
+        await open(admin.page, '/admin/peminjaman-saya', 403);
+        await open(admin.page, '/admin/ringkasan-peminjaman', 403);
+        await open(admin.page, '/admin', 200);
+        for (const href of ['/admin/activity', '/admin/tiket', '/admin/peminjaman-saya', '/admin/ringkasan-peminjaman']) {
+            assert.equal(await admin.page.locator('.fi-sidebar a[href$="' + href + '"]').count(), 0, 'Disabled module remains in admin sidebar: ' + href);
+        }
+        await open(admin.page, settings, 200);
         await open(admin.page, '/admin/chat', 403);
         results.push({ scenario: 'super-admin-save-and-direct-url', status: 'PASS' });
 

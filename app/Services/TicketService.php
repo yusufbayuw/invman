@@ -25,10 +25,10 @@ use Illuminate\Validation\ValidationException;
 class TicketService
 {
     private const ASSETS = [
-        'item' => G002M007Item::class,
-        'item_instance' => G002M015ItemInstance::class,
-        'room' => G003M006Room::class,
-        'vehicle' => G008M017Vehicle::class,
+        'item' => ['model' => G002M007Item::class, 'module' => 'inventory', 'label' => 'Jenis Barang'],
+        'item_instance' => ['model' => G002M015ItemInstance::class, 'module' => 'inventory', 'label' => 'Barang Satuan'],
+        'room' => ['model' => G003M006Room::class, 'module' => 'rooms', 'label' => 'Ruangan'],
+        'vehicle' => ['model' => G008M017Vehicle::class, 'module' => 'vehicles', 'label' => 'Kendaraan'],
     ];
 
     private const TRANSITIONS = [
@@ -51,6 +51,28 @@ class TicketService
             && (bool) ($user && $user->is_enabled && ($user->isSarpras() || $user->isFacility() || $user->isAssetManager()));
     }
 
+    /** @return array<string, string> */
+    public function assetTypeOptions(): array
+    {
+        $modules = app(ModuleManager::class);
+        if (! $modules->enabled('tickets')) {
+            return [];
+        }
+
+        return collect(self::ASSETS)
+            ->filter(fn (array $definition): bool => $modules->enabled($definition['module']))
+            ->map(fn (array $definition): string => $definition['label'])
+            ->all();
+    }
+
+    public function assetTypeAvailable(string $type): bool
+    {
+        $module = self::ASSETS[$type]['module'] ?? null;
+        $modules = app(ModuleManager::class);
+
+        return $module !== null && $modules->enabled('tickets') && $modules->enabled($module);
+    }
+
     /**
      * Server-side, permission-scoped search. Never preload hundreds of inventory records.
      * Room filters are optional refinements and never grant additional visibility.
@@ -58,11 +80,14 @@ class TicketService
     public function searchAssets(string $type, string $search = '', ?int $roomId = null, ?User $user = null): array
     {
         $user ??= auth()->user();
-        $class = self::ASSETS[$type] ?? null;
-        if (! $class || ! $user || mb_strlen($search) > 100) {
+        if (! $user?->is_enabled || mb_strlen($search) > 100 || ! $this->assetTypeAvailable($type)) {
+            return [];
+        }
+        if ($roomId && in_array($type, ['item', 'item_instance'], true) && ! $this->assetTypeAvailable('room')) {
             return [];
         }
 
+        $class = self::ASSETS[$type]['model'];
         $query = $class::query();
         if (! $user->isFacility()) {
             $unitId = $user->isSarpras() ? $user->g001_m001_unit_id : null;
@@ -128,8 +153,13 @@ class TicketService
 
     public function assetOptionLabel(string $type, $id, ?User $user = null): ?string
     {
+        $user ??= auth()->user();
+        if (! $user?->is_enabled || ! $this->assetTypeAvailable($type)) {
+            return null;
+        }
+
         try {
-            return $this->resolveAsset($type, $id, $user ?? auth()->user())['name'] ?? null;
+            return $this->resolveAsset($type, $id, $user)['name'] ?? null;
         } catch (ValidationException) {
             return null;
         }
@@ -138,9 +168,10 @@ class TicketService
     public function searchRooms(string $search = '', ?User $user = null): array
     {
         $user ??= auth()->user();
-        if (! $user || mb_strlen($search) > 100) {
+        if (! $user?->is_enabled || mb_strlen($search) > 100 || ! $this->assetTypeAvailable('room')) {
             return [];
         }
+
         $query = G003M006Room::query();
         if (! $user->isFacility()) {
             $unit = $user->isSarpras() ? $user->g001_m001_unit_id : null;
@@ -166,9 +197,10 @@ class TicketService
     public function roomOptionLabel($id, ?User $user = null): ?string
     {
         $user ??= auth()->user();
-        if (! $user || ! is_numeric($id)) {
+        if (! $user?->is_enabled || ! is_numeric($id) || ! $this->assetTypeAvailable('room')) {
             return null;
         }
+
         $room = G003M006Room::query()->find((int) $id);
         if (! $room || (! $user->isFacility()
             && ! $user->belongsToUnit($room->g001_m001_unit_id)
@@ -188,7 +220,16 @@ class TicketService
             throw ValidationException::withMessages(['asset_id' => 'Jenis atau identitas aset tidak valid.']);
         }
 
-        $asset = self::ASSETS[$type]::query()
+        $definition = self::ASSETS[$type];
+        if ($user !== null) {
+            // Recheck under the module lock when linking inside a transaction.
+            $modules = app(ModuleManager::class);
+            $modules->assertEnabled('tickets');
+            $modules->assertEnabled($definition['module']);
+        }
+        // Internal damage reporting supplies no user and must preserve the safety record.
+        $class = $definition['model'];
+        $asset = $class::query()
             ->when(DB::transactionLevel() > 0, fn ($query) => $query->lockForUpdate())->find((int) $id);
         if (! $asset) {
             throw ValidationException::withMessages(['asset_id' => 'Aset tidak ditemukan.']);
@@ -369,6 +410,7 @@ class TicketService
         }
         $record = DB::transaction(function () use ($ticket, $actor, $asset): Ticket {
             $locked = Ticket::query()->lockForUpdate()->findOrFail($ticket->id);
+            app(ModuleManager::class)->assertTicketEnabled($locked);
             if (! $this->visibility->canManage($actor, $locked)
                 || in_array($locked->status, ['closed', 'cancelled'], true)
                 || $locked->assets()->exists()) {
@@ -393,6 +435,7 @@ class TicketService
     {
         return DB::transaction(function () use ($ticket, $actor, $to, $notes): Ticket {
             $record = Ticket::query()->lockForUpdate()->findOrFail($ticket->id);
+            app(ModuleManager::class)->assertTicketEnabled($record);
             if ($record->maintenance()->exists()) {
                 throw ValidationException::withMessages(['status' => 'Gunakan langkah perawatan V3 untuk tiket ini.']);
             }
@@ -447,6 +490,7 @@ class TicketService
     {
         return DB::transaction(function () use ($ticket, $actor, $userId, $priority): Ticket {
             $record = Ticket::query()->lockForUpdate()->findOrFail($ticket->id);
+            app(ModuleManager::class)->assertTicketEnabled($record);
             if ($record->maintenance()->exists()) {
                 throw ValidationException::withMessages(['assigned_to' => 'Persetujuan dan penugasan ditangani workflow perawatan V3.']);
             }
@@ -492,6 +536,7 @@ class TicketService
         }
 
         return DB::transaction(function () use ($ticket, $actor, $text, $internal): TicketComment {
+            app(ModuleManager::class)->assertTicketEnabled($ticket);
             $comment = $ticket->comments()->create(['user_id' => $actor->id, 'body' => $text, 'is_internal' => $internal]);
             $this->event($ticket, $actor->id, $internal ? 'internal_note' : 'comment', null, null);
             return $comment;
@@ -525,6 +570,7 @@ class TicketService
         }
 
         DB::transaction(function () use ($ticket, $actor, $validated, $comment): void {
+            app(ModuleManager::class)->assertTicketEnabled($ticket);
             foreach ($validated as $file) {
                 $ticket->attachments()->create([
                     'uploaded_by' => $actor->id,
@@ -599,6 +645,9 @@ class TicketService
 
     private function notifyTeam(Ticket $ticket): void
     {
+        if (! app(ModuleManager::class)->ticketEnabled($ticket)) {
+            return;
+        }
         $ticket->loadMissing('management');
         $users = $ticket->management?->users ?? collect();
         if ($users->isNotEmpty()) {

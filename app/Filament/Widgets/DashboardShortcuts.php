@@ -33,7 +33,7 @@ class DashboardShortcuts extends Widget
             $links[] = $this->link('Laporan Kerusakan', 'Laporkan kerusakan dan pantau penanganannya.', 'heroicon-o-wrench-screwdriver', TicketResource::getUrl('create'), true);
         }
         if ($user?->isFacility() && G004M008ActivityResource::canViewAny()
-            && app(\App\Services\ModuleManager::class)->state('loans') !== 'inactive') {
+            && app(\App\Services\ModuleManager::class)->anyLoanTypeEnabled()) {
             $links[] = $this->link('Tinjau Pengajuan', 'Periksa kebutuhan dan persetujuan.', 'heroicon-o-inbox-stack', G004M008ActivityResource::getUrl());
         }
         if (PeminjamanSaya::canAccess()) {

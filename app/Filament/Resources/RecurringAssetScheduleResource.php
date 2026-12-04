@@ -7,7 +7,6 @@ use App\Models\G002M007Item;
 use App\Models\G003M006Room;
 use App\Models\G008M017Vehicle;
 use App\Models\RecurringAssetSchedule;
-use App\Services\RecurringAssetScheduleService;
 use Filament\Forms;
 use Filament\Forms\Form;
 use App\Filament\Support\ModuleResource as Resource;
@@ -97,11 +96,28 @@ class RecurringAssetScheduleResource extends Resource
         ];
     }
 
+    public static function assetTypeOptions(): array
+    {
+        if (! static::moduleEnabled()) {
+            return [];
+        }
+
+        return array_filter([
+            G002M007Item::class => 'Barang',
+            G003M006Room::class => 'Ruangan',
+            G008M017Vehicle::class => 'Kendaraan',
+        ], function (string $model): bool {
+            $resource = static::assetResources()[$model];
+
+            return $resource::canViewAny();
+        }, ARRAY_FILTER_USE_KEY);
+    }
+
     public static function form(Form $form): Form
     {
         return $form->schema([
             Forms\Components\Select::make('asset_type')->label('Jenis aset')
-                ->options(array_combine(array_values(RecurringAssetScheduleService::assetModels()), ['Barang', 'Ruangan', 'Kendaraan']))
+                ->options(fn (): array => static::assetTypeOptions())
                 ->required()->live()->disabledOn('edit')
                 ->afterStateUpdated(fn (Forms\Set $set) => $set('asset_id', null)),
             Forms\Components\Select::make('asset_id')->label('Aset')->searchable()->required()->disabledOn('edit')

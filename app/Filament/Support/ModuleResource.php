@@ -11,25 +11,31 @@ abstract class ModuleResource extends Resource
 {
     protected static string $moduleKey;
 
-    // History resources stay readable; draining setup may be needed for current work.
+    // Legacy declarations are retained for subclass compatibility only.
     protected static bool $moduleHistory = false;
     protected static bool $moduleDrainSetup = false;
 
     public static function moduleEnabled(): bool
     {
-        return app(ModuleManager::class)->enabled(static::$moduleKey);
+        $manager = app(ModuleManager::class);
+        return static::$moduleKey === 'loans' ? $manager->anyLoanTypeEnabled() : $manager->enabled(static::$moduleKey);
     }
 
     public static function moduleVisible(): bool
     {
-        return static::moduleEnabled()
-            || ((static::$moduleHistory || static::$moduleDrainSetup)
-                && app(ModuleManager::class)->state(static::$moduleKey) === 'draining');
+        return static::moduleEnabled();
     }
 
     protected static function moduleReadable(): bool
     {
-        return static::$moduleHistory || static::moduleVisible();
+        return static::moduleEnabled();
+    }
+
+    public static function getEloquentQuery(): \Illuminate\Database\Eloquent\Builder
+    {
+        $query = parent::getEloquentQuery();
+
+        return static::moduleEnabled() ? $query : $query->whereRaw('1 = 0');
     }
 
     public static function shouldRegisterNavigation(): bool
@@ -59,10 +65,7 @@ abstract class ModuleResource extends Resource
 
     public static function canEdit(Model $record): bool
     {
-        // Historical records can still be viewed. Operational transitions
-        // are explicit service-backed actions, not generic CRUD mutations.
-        return (static::moduleEnabled() || (static::$moduleDrainSetup && static::moduleVisible()))
-            && parent::canEdit($record);
+        return static::moduleEnabled() && parent::canEdit($record);
     }
 
     public static function canDelete(Model $record): bool

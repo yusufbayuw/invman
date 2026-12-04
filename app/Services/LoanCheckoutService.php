@@ -48,6 +48,10 @@ class LoanCheckoutService
 
     public function canConfirm(Model $reservation, ?User $user = null): bool
     {
+        if (! app(ModuleManager::class)->loanTypeEnabled($reservation->loanReservationType())) {
+            return false;
+        }
+
         $user ??= auth()->user();
         $receipt = $reservation->outboundReceipt;
 
@@ -219,6 +223,7 @@ class LoanCheckoutService
 
     private function lockReservation(string $type, string $id): Model
     {
+        app(ModuleManager::class)->assertLoanType($type);
         $reservation = $this->qr->resolve($type, $id);
         if (! $reservation) {
             throw ValidationException::withMessages(['status' => 'Reservasi tidak ditemukan.']);

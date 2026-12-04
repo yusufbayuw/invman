@@ -27,6 +27,10 @@ class LoanReviewService
 
     public function canReview(G004M008Activity $activity, ?User $user = null): bool
     {
+        if (! app(ModuleManager::class)->activityEnabled($activity)) {
+            return false;
+        }
+
         $user ??= auth()->user();
 
         if (! $user?->belongsToUnit($activity->g001_m001_unit_id) || ! $this->hasCompletedLifecycle($activity)) {
@@ -143,6 +147,7 @@ class LoanReviewService
 
     private function assertCanReview(G004M008Activity $activity, User $user): void
     {
+        app(ModuleManager::class)->assertActivityEnabled($activity);
         if (! $user->belongsToUnit($activity->g001_m001_unit_id)) {
             throw ValidationException::withMessages([
                 'review' => 'Hanya anggota unit pemohon yang dapat memberikan ulasan.',

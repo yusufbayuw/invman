@@ -35,29 +35,25 @@ class TicketResource extends Resource
 
     public static function shouldRegisterNavigation(): bool
     {
-        // Authorized users can still find history after the module is drained.
-        return static::canViewAny();
-    }
-
-    public static function getNavigationLabel(): string
-    {
-        return app(\App\Services\ModuleManager::class)->state('tickets') === 'inactive'
-            ? 'Riwayat Tiket' : parent::getNavigationLabel();
+        return static::moduleEnabled() && static::canViewAny();
     }
 
     public static function canViewAny(): bool
     {
-        return (auth()->user()?->is_enabled && (auth()->user()->isSarpras() || auth()->user()->isFacility() || auth()->user()->isAssetManager())
-                && (app(\App\Services\ModuleManager::class)->enabled('tickets') || app(TicketVisibility::class)->query(auth()->user())->exists()))
+        if (! static::moduleEnabled()) {
+            return false;
+        }
+
+        return (auth()->user()?->is_enabled && (auth()->user()->isSarpras() || auth()->user()->isFacility() || auth()->user()->isAssetManager()))
             || (auth()->user()?->ticketTeamMember()->where('is_active', true)->exists() ?? false)
-            || (auth()->user()?->workOrderAssignments()->where('is_active', true)->whereHas('jobTitle', fn ($query) => $query->where('is_active', true))->exists() ?? false)
+            || (app(\App\Services\ModuleManager::class)->enabled('work_orders') && (auth()->user()?->workOrderAssignments()->where('is_active', true)->whereHas('jobTitle', fn ($query) => $query->where('is_active', true))->exists() ?? false))
             || (auth()->check() && app(\App\Services\WorkOrderWorkflowService::class)->scopeEligibleCandidates(\App\Models\WorkOrderApproval::query(), auth()->user())->exists());
     }
 
     public static function canCreate(): bool { return app(TicketService::class)->canCreate(auth()->user()); }
     public static function canView(Model $record): bool
     {
-        return $record instanceof Ticket && app(TicketVisibility::class)->canView(auth()->user(), $record);
+        return static::moduleEnabled() && $record instanceof Ticket && app(TicketVisibility::class)->canView(auth()->user(), $record);
     }
     public static function canEdit(Model $record): bool { return false; }
     public static function canDelete(Model $record): bool { return false; }
@@ -85,30 +81,43 @@ class TicketResource extends Resource
             ->orderBy('id')->pluck('name', 'id')->all();
     }
 
+    private static function requestedAssetType(): ?string
+    {
+        $type = request()->query('asset_type');
+
+        return is_string($type) && app(TicketService::class)->assetTypeAvailable($type) ? $type : null;
+    }
+
     public static function assetSearchFields(): array
     {
         return [
             Forms\Components\Select::make('asset_type')->label('Jenis inventaris')
-                ->options(['item' => 'Jenis Barang', 'item_instance' => 'Barang Satuan', 'room' => 'Ruangan', 'vehicle' => 'Kendaraan'])
-                ->default(fn () => in_array(request()->query('asset_type'), ['item','item_instance','room','vehicle'], true)
-                    ? request()->query('asset_type') : null)
+                ->options(fn (): array => app(TicketService::class)->assetTypeOptions())
+                ->default(fn (): ?string => static::requestedAssetType())
                 ->live()->required()
-                ->afterStateUpdated(fn (Forms\Set $set) => $set('asset_id', null)),
+                ->afterStateUpdated(function (Forms\Set $set): void {
+                    $set('asset_id', null);
+                    $set('room_filter', null);
+                }),
             Forms\Components\Select::make('room_filter')->label('Saring berdasarkan ruangan (opsional)')
                 ->searchable()->getSearchResultsUsing(fn (string $search): array => app(TicketService::class)->searchRooms($search))
                 ->getOptionLabelUsing(fn ($value): ?string => app(TicketService::class)->roomOptionLabel($value))
-                ->visible(fn (Forms\Get $get): bool => in_array($get('asset_type'), ['item', 'item_instance'], true))
+                ->visible(fn (Forms\Get $get): bool => app(TicketService::class)->assetTypeAvailable('room')
+                    && in_array($get('asset_type'), ['item', 'item_instance'], true))
                 ->afterStateUpdated(fn (Forms\Set $set) => $set('asset_id', null))
                 ->live()->dehydrated(false),
             Forms\Components\Select::make('asset_id')->label('Cari nama atau kode inventaris')
                 ->searchable()
                 ->getSearchResultsUsing(fn (string $search, Forms\Get $get): array =>
                     app(TicketService::class)->searchAssets(
-                        (string) $get('asset_type'), $search, $get('room_filter') ? (int) $get('room_filter') : null,
+                        (string) $get('asset_type'), $search,
+                        app(TicketService::class)->assetTypeAvailable('room') && $get('room_filter')
+                            ? (int) $get('room_filter') : null,
                     ))
                 ->getOptionLabelUsing(fn ($value, Forms\Get $get): ?string =>
                     app(TicketService::class)->assetOptionLabel((string) $get('asset_type'), $value))
-                ->default(fn () => is_numeric(request()->query('asset_id')) ? request()->query('asset_id') : null)
+                ->default(fn () => static::requestedAssetType() !== null && is_numeric(request()->query('asset_id'))
+                    ? request()->query('asset_id') : null)
                 ->helperText('Pilihan awal mengikuti izin Anda. Ketik nama atau kode untuk mencari inventaris lainnya.')
                 ->required(),
         ];
@@ -166,7 +175,9 @@ class TicketResource extends Resource
                     Forms\Components\Toggle::make('link_asset')
                         ->label('Saya mengetahui barang/ruangan yang terdaftar di inventaris')
                         ->helperText('Opsional. Jika tidak tahu, laporkan saja; pengelola dapat mengaitkannya nanti.')
-                        ->default(fn () => request()->has('asset_id'))->live()->columnSpanFull(),
+                        ->visible(fn (): bool => app(TicketService::class)->assetTypeOptions() !== [])
+                        ->default(fn (): bool => static::requestedAssetType() !== null && request()->has('asset_id'))
+                        ->live()->columnSpanFull(),
                     Forms\Components\Group::make(static::assetSearchFields())
                         ->visible(fn (Forms\Get $get): bool => (bool) $get('link_asset'))
                         ->dehydrated(fn (Forms\Get $get): bool => (bool) $get('link_asset'))
@@ -331,11 +342,11 @@ class TicketResource extends Resource
                     ])->columns(3),
                 ])->collapsible(),
             Infolists\Components\Section::make('Aset terkait')->schema([
-                Infolists\Components\RepeatableEntry::make('assets')->hiddenLabel()->schema([
+                Infolists\Components\RepeatableEntry::make('visibleAssets')->hiddenLabel()->schema([
                     Infolists\Components\TextEntry::make('asset_type')->label('Jenis'),
                     Infolists\Components\TextEntry::make('asset_name')->label('Nama aset'),
                 ])->columns(2),
-            ])->collapsible(),
+            ])->visible(fn (Ticket $record): bool => $record->visibleAssets()->exists())->collapsible(),
             Infolists\Components\Section::make('Percakapan')->schema([
                 Infolists\Components\RepeatableEntry::make('visibleComments')
                     ->label('Komentar')->schema([

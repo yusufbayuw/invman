@@ -99,6 +99,13 @@ class G004M008ActivityResource extends Resource
         return 'Kegiatan';
     }
 
+    public static function canView(\Illuminate\Database\Eloquent\Model $record): bool
+    {
+        return $record instanceof G004M008Activity
+            && app(\App\Services\ModuleManager::class)->activityEnabled($record)
+            && parent::canView($record);
+    }
+
     public static function canCreate(): bool
     {
         return app(\App\Services\ModuleManager::class)->anyLoanTypeEnabled() && parent::canCreate();
@@ -129,14 +136,15 @@ class G004M008ActivityResource extends Resource
                                 : null)
                             ->visible(fn (G004M008Activity $record): bool => filled($record->loan_event_id)
                                 && static::canViewFullActivity($record)),
-                        \Filament\Infolists\Components\TextEntry::make('groupParent.name')
+                        \Filament\Infolists\Components\TextEntry::make('visibleGroupParent.name')
                             ->label('Terkait Kegiatan Induk')
                             ->icon('heroicon-o-link')
                             ->url(fn (G004M008Activity $record): ?string => $record->related_activity_id
                                 ? static::getUrl('view', ['record' => $record->related_activity_id])
                                 : null)
                             ->visible(fn (G004M008Activity $record): bool => filled($record->related_activity_id)
-                                && static::canViewFullActivity($record)),
+                                && static::canViewFullActivity($record)
+                                && $record->visibleGroupParent()->exists()),
                         \Filament\Infolists\Components\TextEntry::make('description')
                             ->label('Deskripsi')
                             ->size('md')
@@ -190,7 +198,7 @@ class G004M008ActivityResource extends Resource
                 \Filament\Infolists\Components\Section::make('Pengajuan Lain untuk Kegiatan Ini')
                     ->description('Semua pengajuan tetap memiliki jadwal, keputusan pengelola dan histori masing-masing.')
                     ->schema([
-                        \Filament\Infolists\Components\RepeatableEntry::make('linkedRequests')
+                        \Filament\Infolists\Components\RepeatableEntry::make('visibleLinkedRequests')
                             ->hiddenLabel()
                             ->schema([
                                 \Filament\Infolists\Components\TextEntry::make('name')
@@ -211,7 +219,7 @@ class G004M008ActivityResource extends Resource
                     ])
                     ->visible(fn (G004M008Activity $record): bool => ! $record->related_activity_id
                         && static::canViewFullActivity($record)
-                        && $record->linkedRequests()->exists()),
+                        && $record->visibleLinkedRequests()->exists()),
                 \Filament\Infolists\Components\Section::make('Checklist Pengembalian')
                     ->schema([
                         \Filament\Infolists\Components\IconEntry::make('return_checklist.is_ok')
@@ -623,9 +631,9 @@ class G004M008ActivityResource extends Resource
         $query = parent::getEloquentQuery()
             ->with([
                 'return_checklist',
-                'groupParent',
+                'visibleGroupParent',
                 'loanEvent',
-                'linkedRequests',
+                'visibleLinkedRequests',
                 'review',
                 'item_reviews.item_instance',
                 'room_reviews.room',

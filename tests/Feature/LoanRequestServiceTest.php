@@ -300,7 +300,7 @@ class LoanRequestServiceTest extends TestCase
         $this->assertSame(0, G005M009ItemReservation::query()->count());
     }
 
-    public function test_disabled_room_loan_rejects_new_drafts_and_submission_but_drains_existing_booking(): void
+    public function test_disabled_room_loan_freezes_existing_booking_until_reactivated(): void
     {
         [$user, $item, $room] = $this->fixtures();
         $this->actingAs($user);
@@ -322,8 +322,17 @@ class LoanRequestServiceTest extends TestCase
 
         $this->assertFalse($modules->loanTypeEnabled('room'));
         $this->assertTrue($modules->loanTypeEnabled('item'));
-        $this->assertSame('draining', $modules->state('loans_room'));
-        foreach ([fn () => $service->saveDraft($user, $data), fn () => $service->submitDraft($user, $draft)] as $attempt) {
+        $this->assertSame('inactive', $modules->state('loans_room'));
+        $originalNeed = $draft->room_reservation()->firstOrFail();
+        $replacement = array_replace($data, [
+            'name' => 'Percobaan mengganti kebutuhan OFF',
+            'needs' => [['type' => 'item', 'item_id' => $item->id, 'quantity' => 1]],
+        ]);
+        foreach ([
+            fn () => $service->saveDraft($user, $data),
+            fn () => $service->submitDraft($user, $draft),
+            fn () => $service->saveDraft($user, $replacement, $draft),
+        ] as $attempt) {
             try {
                 $attempt();
                 $this->fail('New operation must be denied');
@@ -332,20 +341,43 @@ class LoanRequestServiceTest extends TestCase
             }
         }
         $this->assertSame('draft', $draft->fresh()->status);
+        $this->assertSame($data['name'], $draft->fresh()->name);
+        $this->assertSame($originalNeed->id, $draft->room_reservation()->sole()->id);
+        $this->assertSame(0, $draft->item_reservation()->count());
         $this->assertFalse($modules->activityEntryEnabled($draft->id));
         $this->assertFalse(\App\Filament\Resources\G004M008ActivityResource::canEdit($draft));
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         $this->get(\App\Filament\Pages\AjukanPeminjaman::getUrl(['record' => $draft->id]))->assertForbidden();
 
+        $this->actingAs($admin);
+        $this->assertFalse(\App\Filament\Resources\G005M010RoomReservationResource::canViewAny());
+        $this->assertFalse(\App\Filament\Resources\G005M010RoomReservationResource::shouldRegisterNavigation());
+        $this->assertFalse(\App\Filament\Resources\G005M010RoomReservationResource::canView($reservation));
+        $this->assertFalse(\App\Filament\Resources\G005M010RoomReservationResource::canGloballySearch());
+        $this->assertFalse($service->canDecideReservation($reservation, $admin));
+        $this->assertFalse(app(\App\Services\LoanVisibility::class)->canViewActivity($admin, $active));
+        $this->get(\App\Filament\Resources\G005M010RoomReservationResource::getUrl())->assertForbidden();
+        try {
+            $service->processReservation('room', $reservation->id, ReservationStatus::Approved);
+            $this->fail('Existing transaction must be frozen even for Super Admin');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('module', $exception->errors());
+        }
+        $this->assertSame('submitted', $reservation->fresh()->status);
+        $modules->save($admin, ['rooms' => true]);
+        $this->assertTrue($modules->loanTypeEnabled('room'));
+        $this->assertTrue(app(\App\Services\LoanVisibility::class)->canViewActivity($admin, $active));
+        $this->actingAs($user);
+        $edited = $service->saveDraft($user, $replacement, $draft);
+        $this->assertSame(0, $edited->room_reservation()->count());
+        $this->assertSame(1, $edited->item_reservation()->count());
         $service->processReservation('room', $reservation->id, ReservationStatus::Approved);
         $service->processReservation('room', $reservation->id, ReservationStatus::CheckedOut);
         $service->requestReturn($active->fresh(), ['is_ok' => true, 'notes' => 'Ruangan kembali dalam kondisi baik.']);
         $this->actAsSeparateManager($item);
         $service->confirmReturn('room', $reservation->id);
         $this->assertSame('returned', $reservation->fresh()->status);
-        $this->assertSame('inactive', $modules->state('loans_room'));
-        $modules->save($admin, ['rooms' => true]);
-        $this->assertTrue($modules->loanTypeEnabled('room'));
+        $this->assertSame('active', $modules->state('loans_room'));
     }
 
     private function fixtures(): array

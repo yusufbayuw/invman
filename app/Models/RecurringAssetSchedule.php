@@ -28,7 +28,7 @@ class RecurringAssetSchedule extends Model
     {
         return DB::transaction(function () use ($options) {
             $modules = app(\App\Services\ModuleManager::class);
-            if (! $this->exists || ($this->is_active && $this->isDirty())) {
+            if (! $this->exists || $this->isDirty()) {
                 $modules->assertEnabled('recurring');
                 $assetModule = match ($this->asset_type) {
                     G002M007Item::class => 'inventory',

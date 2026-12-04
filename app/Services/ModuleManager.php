@@ -82,7 +82,42 @@ final class ModuleManager
 
     public function publicLoanTypeVisible(string $type): bool
     {
-        return $this->enabled('public_schedule') && $this->state('loans_'.$type) !== 'inactive';
+        return $this->enabled('public_schedule') && $this->loanTypeEnabled($type);
+    }
+
+    /** Shared boundary for existing activity-level operations and reads. */
+    public function activityEnabled(\App\Models\G004M008Activity $activity, bool $locked = false): bool
+    {
+        $any = false;
+        foreach (['item', 'room', 'vehicle'] as $type) {
+            $enabled = $this->enabled('loans_'.$type, $locked);
+            $any = $any || $enabled;
+            if (! $enabled && $activity->{$type.'_reservation'}()->exists()) {
+                return false;
+            }
+        }
+
+        return $any;
+    }
+
+    public function assertActivityEnabled(\App\Models\G004M008Activity $activity): void
+    {
+        if (! $this->activityEnabled($activity, $this->lockNewOperations())) {
+            throw ValidationException::withMessages(['module' => 'Pengajuan memuat modul yang dinonaktifkan.']);
+        }
+    }
+
+    public function ticketEnabled(Ticket $ticket, bool $locked = false): bool
+    {
+        return $this->enabled('tickets', $locked)
+            && ($this->enabled('work_orders', $locked) || ! $ticket->usesAdvancedWorkflow() || ! $ticket->maintenance()->exists());
+    }
+
+    public function assertTicketEnabled(Ticket $ticket): void
+    {
+        if (! $this->ticketEnabled($ticket, $this->lockNewOperations())) {
+            throw ValidationException::withMessages(['module' => 'Modul tiket atau Work Order dinonaktifkan.']);
+        }
     }
 
     public function activityEntryEnabled(string $activityId): bool
@@ -124,6 +159,7 @@ final class ModuleManager
 
     public function assertAdvanced(Ticket $ticket): void
     {
+        $this->assertEnabled('work_orders');
         if (! $ticket->usesAdvancedWorkflow()) {
             throw ValidationException::withMessages(['module' => 'Tiket ini menggunakan penanganan sederhana.']);
         }
@@ -161,17 +197,33 @@ final class ModuleManager
         $this->assertEnabled('loans_'.$type);
     }
 
-    public function configuration(): array
+    public function configuration(bool $locked = false): array
     {
-        $settings = [];
-        foreach ($this->definitions() as $module => $definition) {
-            $settings[$module] = $this->requested($module);
+        $keys = [];
+        foreach (array_keys($this->definitions()) as $module) {
+            $keys[$module] = $this->key($module);
+        }
+
+        $settings = array_fill_keys(array_keys($keys), true);
+        if (! Schema::hasTable('application_settings')) {
+            return $settings;
+        }
+
+        // Read the whole draft baseline in one query, including the legacy Chat key.
+        $query = DB::table('application_settings')->whereIn('key', array_values($keys));
+        if ($locked) {
+            $query->sharedLock();
+        }
+
+        $values = $query->pluck('value', 'key');
+        foreach ($keys as $module => $key) {
+            $settings[$module] = $values->get($key) !== '0';
         }
 
         return $settings;
     }
 
-    public function save(User $actor, array $settings): void
+    public function save(User $actor, array $settings, ?array $baseline = null): void
     {
         abort_unless($this->canManage($actor), 403);
         foreach ($settings as $module => $enabled) {
@@ -181,11 +233,18 @@ final class ModuleManager
             }
         }
 
-        DB::transaction(function () use ($actor, $settings): void {
+        DB::transaction(function () use ($actor, $settings, $baseline): void {
             // Serialize administrator changes without changing the existing Chat storage key.
             DB::table('application_settings')->insertOrIgnore(['key' => 'module_settings_lock', 'value' => '1']);
             DB::table('application_settings')->where('key', 'module_settings_lock')->lockForUpdate()->first();
             abort_unless($this->canManage(User::query()->find($actor->id)), 403);
+
+            // Check before any writes or audit entries, while all administrators share this lock.
+            if ($baseline !== null && $this->configuration(locked: true) !== $baseline) {
+                throw ValidationException::withMessages([
+                    'module' => 'Pengaturan modul berubah sejak halaman dibuka. Muat ulang halaman, lalu terapkan kembali perubahan Anda.',
+                ]);
+            }
 
             foreach ($settings as $module => $enabled) {
                 $previous = $this->requested($module, true);
@@ -226,6 +285,6 @@ final class ModuleManager
 
     public function state(string $module): string
     {
-        return $this->enabled($module) ? 'active' : ($this->pending($module) > 0 ? 'draining' : 'inactive');
+        return $this->enabled($module) ? 'active' : 'inactive';
     }
 }

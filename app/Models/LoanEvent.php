@@ -54,4 +54,13 @@ class LoanEvent extends Model
     {
         return $this->hasMany(G004M008Activity::class, 'loan_event_id');
     }
+
+    /** Read-side relation only; use requests() for lifecycle and history. */
+    public function visibleRequests(): HasMany
+    {
+        $relation = $this->requests();
+        app(\App\Services\LoanVisibility::class)->activities($relation->getQuery(), auth()->user());
+
+        return $relation;
+    }
 }

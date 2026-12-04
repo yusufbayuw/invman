@@ -25,12 +25,12 @@ class LoanHandoverQrService
             default => null,
         };
 
-        return $class ? $class::query()->with(['activity', 'returnReceipt'])->find($id) : null;
+        return $class && app(ModuleManager::class)->loanTypeEnabled($type) ? $class::query()->with(['activity', 'returnReceipt'])->find($id) : null;
     }
 
     public function canView(?User $user, ?Model $reservation): bool
     {
-        return $user && $reservation
+        return $user && $reservation && app(ModuleManager::class)->loanTypeEnabled($reservation->loanReservationType())
             && ($user->belongsToUnit($reservation->activity?->g001_m001_unit_id)
                 || $user->managesReservation($reservation));
     }

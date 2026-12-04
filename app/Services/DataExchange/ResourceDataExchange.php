@@ -75,7 +75,7 @@ class ResourceDataExchange
         abort_unless(PeminjamanSaya::canAccess(), 403);
         $columns = ['type', 'need_name', 'activity_id', 'activity_name', 'activity_status', 'unit_name', 'start_time', 'end_time', 'returned_at', 'status', 'receipt_number'];
         $rows = (function () use ($query, $columns): \Generator {
-            foreach ((clone $query)->reorder()->cursor() as $record) {
+            foreach ((clone $query)->whereIn('type', array_keys(app(\App\Services\ModuleManager::class)->loanTypeOptions()))->reorder()->cursor() as $record) {
                 yield array_map(fn ($column) => $this->exportValue($record, $column), $columns);
             }
         })();
@@ -86,7 +86,7 @@ class ResourceDataExchange
     private function exportValue(Model $record, string $column): mixed
     {
         if ($record instanceof M\Ticket && in_array($column, ['asset_type', 'asset_id'], true)) {
-            return $record->assets->first()?->$column;
+            return $record->visibleAssets->first()?->$column;
         }
         if ($column === 'password' || $column === 'override_reason') {
             return '';
@@ -95,6 +95,9 @@ class ResourceDataExchange
             return $record->permissions()->pluck('name')->all();
         }
         if ($record instanceof M\G004M008Activity) {
+            if ($column === 'related_activity_id') {
+                return $record->visibleGroupParent?->getKey();
+            }
             if ($column === 'borrower_id') {
                 return $record->user_id;
             }

@@ -54,9 +54,9 @@ th { background: #eef2f8; }
 <tr><td class="key">Prioritas operasional</td><td>{{ $ticket->priority }}</td></tr>
 <tr><td class="key">Uraian kerusakan</td><td class="long">{{ $ticket->description }}</td></tr>
 <tr><td class="key">Inventaris terkait</td><td>
-@forelse($ticket->assets as $asset)
+@forelse($ticket->visibleAssets as $asset)
 {{ $asset->asset_name }} ({{ $asset->asset_type }} #{{ $asset->asset_id }})@if(!$loop->last), @endif
-@empty Tidak diketahui / belum ditautkan
+@empty Tidak ada inventaris yang ditampilkan
 @endforelse
 </td></tr>
 </table>

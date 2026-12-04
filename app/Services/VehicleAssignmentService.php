@@ -17,6 +17,7 @@ class VehicleAssignmentService
 
     public function assign(G005M019VehicleReservation $reservation, ?int $driverId, ?int $assistantId, string $reason, ?User $actor): void
     {
+        app(ModuleManager::class)->assertLoanType('vehicle');
         $vehicle = $reservation->vehicle;
         if (! $vehicle || ! $reservation->start_time || ! $reservation->end_time) {
             throw ValidationException::withMessages(['vehicle' => 'Jadwal atau kendaraan tidak valid.']);
@@ -77,6 +78,7 @@ class VehicleAssignmentService
             if ($activityId) {
                 G004M008Activity::query()->lockForUpdate()->findOrFail($activityId);
             }
+            app(ModuleManager::class)->assertLoanType('vehicle');
             $reservation = G005M019VehicleReservation::query()->lockForUpdate()->findOrFail($id);
             if (! $actor->managesReservation($reservation)
                 || ! in_array($reservation->status, [ReservationStatus::Approved->value, ReservationStatus::CheckedOut->value], true)) {

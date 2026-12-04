@@ -169,6 +169,44 @@ class LoanEventMasterTest extends TestCase
         $this->assertSame(2, LoanEvent::query()->count());
     }
 
+    public function test_master_event_detail_and_count_hide_requests_from_disabled_types(): void
+    {
+        $unit = G001M001Unit::query()->create(['name' => 'Unit Agenda']);
+        $user = $this->borrower($unit);
+        $this->actingAs($user);
+        $event = LoanEvent::query()->create([
+            'name' => 'Agenda independen', 'g001_m001_unit_id' => $unit->id, 'created_by' => $user->id,
+        ]);
+        $room = \App\Models\G003M006Room::create(['name' => 'Ruang agenda', 'is_borrowable' => true]);
+        $service = app(LoanRequestService::class);
+        $base = [
+            'loan_event_id' => $event->id, 'description' => 'Pengajuan untuk agenda.',
+            ...$this->window(),
+        ];
+        $itemRequest = $service->submit($user, $base + [
+            'name' => 'Pengajuan barang aktif', 'needs' => [['type' => 'item', 'item_id' => $this->item()->id, 'quantity' => 1]],
+        ]);
+        $roomRequest = $service->submit($user, $base + [
+            'name' => 'Pengajuan ruangan tersembunyi', 'needs' => [['type' => 'room', 'room_id' => $room->id]],
+        ]);
+        $admin = User::factory()->create(['is_enabled' => true]);
+        $admin->assignRole(Role::findOrCreate(config('filament-shield.super_admin.name'), 'web'));
+        $modules = app(\App\Services\ModuleManager::class);
+        $url = LoanEventResource::getUrl('view', ['record' => $event]);
+        $this->get($url)->assertOk()->assertSee($roomRequest->name);
+        $modules->save($admin, ['rooms' => false]);
+
+        $this->assertSame(1, (int) LoanEventResource::getEloquentQuery()->findOrFail($event->id)->requests_count);
+        $this->assertSame([$itemRequest->id], $event->visibleRequests()->pluck('id')->all());
+        $this->assertSame(2, $event->requests()->count());
+        $this->assertFalse(LoanEventResource::canEdit($event));
+        $this->get($url)->assertOk()->assertSee($itemRequest->name)->assertDontSee($roomRequest->name);
+
+        $modules->save($admin, ['rooms' => true]);
+        $this->assertSame(2, $event->visibleRequests()->count());
+        $this->get($url)->assertOk()->assertSee($roomRequest->name);
+    }
+
     public function test_master_resource_is_scoped_and_existing_requests_still_get_master_links(): void
     {
         $unitA = G001M001Unit::query()->create(['name' => 'Unit Utama']);

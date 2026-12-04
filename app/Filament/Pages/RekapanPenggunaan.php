@@ -44,6 +44,7 @@ class RekapanPenggunaan extends Page implements HasTable
     public static function canAccess(): bool
     {
         return app(\App\Services\ModuleManager::class)->enabled('reports')
+            && app(\App\Services\ModuleManager::class)->anyLoanTypeEnabled()
             && auth()->check() && (auth()->user()->isFacility() || auth()->user()->isSarpras());
     }
 
@@ -121,7 +122,7 @@ class RekapanPenggunaan extends Page implements HasTable
     public function getTableQuery(): Builder
     {
         return static::baseQuery()
-            ->with(['user', 'unit', 'loanEvent', 'groupParent', 'review', 'return_checklist'])
+            ->with(['user', 'unit', 'loanEvent', 'visibleGroupParent', 'review', 'return_checklist'])
             ->withCount(['item_reservation', 'room_reservation', 'vehicle_reservation'])
             ->withSum('item_reservation as item_quantity', 'quantity');
     }
@@ -144,7 +145,7 @@ class RekapanPenggunaan extends Page implements HasTable
                     ->summarize(Tables\Columns\Summarizers\Count::make()->label('Jumlah pengajuan')),
                 TextColumn::make('group_name')
                     ->label('Kegiatan Bersama')
-                    ->state(fn (G004M008Activity $record): string => $record->loanEvent?->name ?? $record->groupParent?->name ?? $record->name)
+                    ->state(fn (G004M008Activity $record): string => $record->loanEvent?->name ?? $record->visibleGroupParent?->name ?? $record->name)
                     ->description(fn (G004M008Activity $record): ?string => $record->loan_event_id
                         ? 'Kegiatan master (status mandiri)'
                         : null)

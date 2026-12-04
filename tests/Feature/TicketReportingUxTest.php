@@ -9,6 +9,7 @@ use App\Models\G002M003ItemManagement;
 use App\Models\G003M006Room;
 use App\Models\TicketCategory;
 use App\Models\User;
+use App\Services\ModuleManager;
 use App\Services\TicketService;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -228,6 +229,56 @@ class TicketReportingUxTest extends TestCase
             ->assertForbidden();
         $this->actingAs($f['other'])->get(route('tickets.report.item.qr', ['item' => $id]))
             ->assertForbidden();
+    }
+
+    public function test_off_room_module_blocks_ticket_asset_integration_but_keeps_standalone_reporting(): void
+    {
+        $f = $this->fixture();
+        $admin = User::factory()->create(['is_enabled' => true]);
+        $admin->assignRole(\Spatie\Permission\Models\Role::findOrCreate(config('filament-shield.super_admin.name'), 'web'));
+        $category = TicketCategory::query()->where('slug', 'maintenance_building')->firstOrFail();
+        $service = app(TicketService::class);
+        $modules = app(ModuleManager::class);
+        $roomId = $f['room']->id;
+        $roomReport = route('tickets.report.room', ['room' => $f['room']->qr_uuid]);
+        $data = [
+            'ticket_category_id' => $category->id,
+            'location' => 'Lokasi pengujian',
+            'description' => 'Pemeriksaan kondisi langit-langit lokasi.',
+            'reported_urgency' => 'normal',
+        ];
+
+        $historical = $service->open($f['reporter'], $data + ['asset_type' => 'room', 'asset_id' => $roomId]);
+        $this->assertSame(1, $historical->visibleAssets()->count());
+
+        $page = Livewire::actingAs($f['reporter'])->test(CreateTicket::class)
+            ->fillForm($data + ['link_asset' => true, 'asset_type' => 'room', 'asset_id' => (string) $roomId]);
+        $modules->save($admin, ['rooms' => false]);
+
+        $this->assertArrayNotHasKey('room', TicketResource::assetSearchFields()[0]->getOptions());
+        $this->assertArrayHasKey('item', $service->assetTypeOptions());
+        $this->assertSame([], $service->searchAssets('room', $f['room']->name, null, $admin));
+        $this->assertSame([], $service->searchRooms($f['room']->name, $admin));
+        $this->assertNull($service->assetOptionLabel('room', $roomId, $admin));
+        $this->assertNull($service->roomOptionLabel($roomId, $admin));
+        $this->assertSame(1, $historical->assets()->count());
+        $this->assertSame(0, $historical->visibleAssets()->count());
+        $this->actingAs($f['reporter'])->get($roomReport)->assertForbidden();
+
+        $page->call('create')->assertHasErrors();
+        $this->assertDatabaseCount('tickets', 1);
+        $this->assertDatabaseCount('ticket_asset_links', 1);
+
+        Livewire::actingAs($f['reporter'])->test(CreateTicket::class)
+            ->fillForm($data + ['link_asset' => false])
+            ->call('create')->assertHasNoFormErrors();
+        $this->assertDatabaseCount('tickets', 2);
+        $this->assertDatabaseCount('ticket_asset_links', 1);
+
+        $modules->save($admin, ['rooms' => true]);
+        $this->assertSame(1, $historical->visibleAssets()->count());
+        $this->assertSame($f['room']->name, $service->assetOptionLabel('room', $roomId, $admin));
+        $this->get($roomReport)->assertRedirect();
     }
 
     public function test_cancel_report_always_returns_to_ticket_list(): void

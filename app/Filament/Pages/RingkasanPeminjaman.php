@@ -89,6 +89,7 @@ class RingkasanPeminjaman extends BaseDashboard
         $user = auth()->user();
 
         return app(\App\Services\ModuleManager::class)->enabled('reports')
+            && app(\App\Services\ModuleManager::class)->anyLoanTypeEnabled()
             && (bool) ($user && ($user->isFacility() || $user->isSarpras() || $user->isAssetManager()));
     }
 
