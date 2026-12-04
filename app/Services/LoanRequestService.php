@@ -166,6 +166,9 @@ class LoanRequestService
             ];
 
             if ($relatedActivity) {
+                // Recheck after acquiring the module settings lock: a previously
+                // selected legacy root may have been disabled before submission.
+                $modules->assertActivityEnabled($relatedActivity);
                 $attributes['related_activity_id'] = $relatedActivity->getKey();
             }
 

@@ -98,6 +98,74 @@ class GroupedLoanActivityTest extends TestCase
             ->assertCanSeeTableRecords([$root, $linked]);
     }
 
+    public function test_disabled_grouped_requests_are_hidden_and_legacy_root_selection_is_rejected(): void
+    {
+        $unit = G001M001Unit::query()->create(['name' => 'Unit pengujian toggle']);
+        $user = $this->borrower($unit);
+        $this->actingAs($user);
+        $item = G002M007Item::query()->create(['name' => 'Proyektor toggle', 'quantity' => 3, 'is_borrowable' => true]);
+        $vehicle = G008M017Vehicle::query()->create(['name' => 'Mobil toggle', 'is_borrowable' => true]);
+        $event = \App\Models\LoanEvent::query()->create([
+            'name' => 'Agenda independen', 'g001_m001_unit_id' => $unit->id, 'created_by' => $user->id,
+        ]);
+        $service = app(LoanRequestService::class);
+        $base = ['description' => 'Pengujian relasi kegiatan.', 'loan_event_id' => $event->id, ...$this->schedule()];
+        $root = $service->submit($user, $base + [
+            'name' => 'Induk barang pengujian',
+            'needs' => [['type' => 'item', 'item_id' => $item->id, 'quantity' => 1]],
+        ]);
+        $child = $service->submit($user, $base + [
+            'name' => 'Turunan kendaraan pengujian', 'related_activity_id' => $root->id,
+            'needs' => [['type' => 'vehicle', 'vehicle_id' => $vehicle->id]],
+        ]);
+        $admin = User::factory()->create(['is_enabled' => true]);
+        $admin->assignRole(Role::findOrCreate(config('filament-shield.super_admin.name'), 'web'));
+        $modules = app(\App\Services\ModuleManager::class);
+        $grouping = app(LoanActivityGrouping::class);
+        $rootUrl = G004M008ActivityResource::getUrl('view', ['record' => $root]);
+        $childUrl = G004M008ActivityResource::getUrl('view', ['record' => $child]);
+
+        $this->get($rootUrl)->assertOk()->assertSee($child->name);
+        $this->get($childUrl)->assertOk()->assertSee($root->name);
+
+        $modules->save($admin, ['vehicles' => false]);
+        $this->assertSame(0, $root->visibleLinkedRequests()->count());
+        $this->assertSame(1, $root->linkedRequests()->count());
+        $this->get($rootUrl)->assertOk()->assertDontSee($child->name);
+        $this->assertSame($root->id, $grouping->resolve($user, $root->id)->id);
+
+        $modules->save($admin, ['vehicles' => true, 'inventory' => false]);
+        $this->assertNull($child->visibleGroupParent()->first());
+        $this->assertSame($root->id, $child->groupParent()->firstOrFail()->id);
+        $this->get($childUrl)->assertOk()->assertDontSee($root->name);
+        $this->assertArrayNotHasKey($root->id, $grouping->options($user));
+        $this->assertArrayHasKey($event->id, app(\App\Services\LoanEventService::class)->options($user));
+        foreach ([
+            fn () => $grouping->resolve($user, $root->id),
+            fn () => app(\App\Services\LoanEventService::class)->resolveSelection($user, $root->id),
+            fn () => $service->saveDraft($user, $base + [
+                'name' => 'Referensi induk OFF', 'related_activity_id' => $root->id,
+                'needs' => [['type' => 'vehicle', 'vehicle_id' => $vehicle->id]],
+            ]),
+        ] as $attempt) {
+            try {
+                $attempt();
+                $this->fail('Disabled legacy root must not be selectable.');
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey('data.existing_activity_id', $exception->errors());
+            }
+        }
+        $this->assertSame(2, G004M008Activity::query()->count());
+
+        $modules->save($admin, ['inventory' => true]);
+        $this->assertArrayHasKey($root->id, $grouping->options($user));
+        $this->assertSame($root->id, $child->visibleGroupParent()->firstOrFail()->id);
+        $this->assertSame([$child->id], $root->visibleLinkedRequests()->pluck('id')->all());
+        $this->get($rootUrl)->assertOk()->assertSee($child->name);
+        $this->get($childUrl)->assertOk()->assertSee($root->name);
+        $this->assertSame($root->id, $child->fresh()->related_activity_id);
+    }
+
     public function test_root_picker_only_contains_eligible_unit_activities_not_child_or_draft(): void
     {
         $myUnit = G001M001Unit::query()->create(['name' => 'Unit A']);

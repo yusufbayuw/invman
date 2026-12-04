@@ -95,6 +95,9 @@ class ResourceDataExchange
             return $record->permissions()->pluck('name')->all();
         }
         if ($record instanceof M\G004M008Activity) {
+            if ($column === 'related_activity_id') {
+                return $record->visibleGroupParent?->getKey();
+            }
             if ($column === 'borrower_id') {
                 return $record->user_id;
             }

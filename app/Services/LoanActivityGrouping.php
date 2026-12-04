@@ -16,7 +16,7 @@ class LoanActivityGrouping
 {
     public function eligibleRoots(User $user): Builder
     {
-        return G004M008Activity::query()
+        return app(LoanVisibility::class)->activities(G004M008Activity::query(), $user)
             ->where('g001_m001_unit_id', $user->g001_m001_unit_id)
             ->whereNull('related_activity_id')
             ->whereNotIn('status', [

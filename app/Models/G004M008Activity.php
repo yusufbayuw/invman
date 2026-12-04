@@ -124,6 +124,23 @@ class G004M008Activity extends Model
         return $this->hasMany(self::class, 'related_activity_id');
     }
 
+    /** Presentation-only scopes; preserve original links for lifecycle and audit. */
+    public function visibleGroupParent(): BelongsTo
+    {
+        $relation = $this->groupParent();
+        app(\App\Services\LoanVisibility::class)->activities($relation->getQuery(), auth()->user());
+
+        return $relation;
+    }
+
+    public function visibleLinkedRequests(): HasMany
+    {
+        $relation = $this->linkedRequests();
+        app(\App\Services\LoanVisibility::class)->activities($relation->getQuery(), auth()->user());
+
+        return $relation;
+    }
+
     public function groupRootId(): string
     {
         return $this->related_activity_id ?: $this->getKey();
