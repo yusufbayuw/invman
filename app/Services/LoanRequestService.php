@@ -170,6 +170,13 @@ class LoanRequestService
             }
 
             if ($activity) {
+                // A stale or direct service call must not delete disabled needs
+                // by replacing the old draft with a payload of enabled types.
+                $activity = G004M008Activity::query()->lockForUpdate()->findOrFail($activity->getKey());
+                if (! $user->belongsToUnit($activity->g001_m001_unit_id) || $activity->status !== ReservationStatus::Draft->value) {
+                    throw ValidationException::withMessages(['status' => 'Hanya draf milik unit Anda yang dapat diubah.']);
+                }
+                $modules->assertActivityEnabled($activity);
                 if ($eventId) {
                     $activity->forceFill(['loan_event_id' => $eventId]);
                 }

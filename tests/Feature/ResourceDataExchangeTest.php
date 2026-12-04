@@ -298,6 +298,38 @@ class ResourceDataExchangeTest extends TestCase
         $this->assertSame(1, $ticket->events()->where('action', 'created')->count());
     }
 
+    public function test_ticket_export_omits_disabled_asset_ids_without_changing_history(): void
+    {
+        $admin = auth()->user();
+        $room = M\G003M006Room::create(['name' => 'Ruangan uji ekspor', 'is_borrowable' => true]);
+        $category = M\TicketCategory::create([
+            'name' => 'Perawatan ekspor', 'slug' => 'perawatan-ekspor', 'is_active' => true, 'reporting_enabled' => true,
+        ]);
+        $ticket = app(\App\Services\TicketService::class)->open($admin, [
+            'ticket_category_id' => $category->id, 'title' => 'Uji ekspor aset',
+            'description' => 'Pemeriksaan aset terkait pada ekspor Excel.',
+            'asset_type' => 'room', 'asset_id' => $room->id,
+        ]);
+        $schema = app(\App\Services\DataExchange\ResourceDataSchema::class);
+        $columns = ['id', ...$schema->columns(M\Ticket::class), ...$schema->readOnlyColumns(M\Ticket::class)];
+        $export = fn () => array_values(app(\App\Services\DataExchange\XlsxDataFile::class)->readRows(
+            $this->tempXlsx($this->download(R\TicketResource::class, query: M\Ticket::whereKey($ticket->id))), $columns,
+        ))[0];
+
+        $this->assertSame('room', $export()['asset_type']);
+        $this->assertSame((string) $room->id, $export()['asset_id']);
+        $modules = app(\App\Services\ModuleManager::class);
+        $modules->save($admin, ['rooms' => false]);
+        $row = $export();
+        $this->assertSame($ticket->title, $row['title']);
+        $this->assertNull($row['asset_type']);
+        $this->assertNull($row['asset_id']);
+        $this->assertSame(1, $ticket->assets()->count());
+
+        $modules->save($admin, ['rooms' => true]);
+        $this->assertSame((string) $room->id, $export()['asset_id']);
+    }
+
     public function test_excel_preserves_semicolons_newlines_and_leading_zero_text(): void
     {
         $this->assertSame(['created' => 1, 'updated' => 0], $this->runImport(R\G002M002ItemTypeResource::class, [

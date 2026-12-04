@@ -86,7 +86,7 @@ class ResourceDataExchange
     private function exportValue(Model $record, string $column): mixed
     {
         if ($record instanceof M\Ticket && in_array($column, ['asset_type', 'asset_id'], true)) {
-            return $record->assets->first()?->$column;
+            return $record->visibleAssets->first()?->$column;
         }
         if ($column === 'password' || $column === 'override_reason') {
             return '';

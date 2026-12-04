@@ -60,7 +60,7 @@ class LoanEventResource extends Resource
     {
         return parent::getEloquentQuery()
             ->where('g001_m001_unit_id', auth()->user()?->g001_m001_unit_id)
-            ->withCount('requests');
+            ->withCount('visibleRequests as requests_count');
     }
 
     public static function form(Form $form): Form
@@ -90,11 +90,11 @@ class LoanEventResource extends Resource
                     Infolists\Components\TextEntry::make('end_time')->label('Selesai')->dateTime()->placeholder('-'),
                     Infolists\Components\TextEntry::make('requests_count')
                         ->label('Jumlah Pengajuan')
-                        ->state(fn (LoanEvent $record): int => $record->requests()->count()),
+                        ->state(fn (LoanEvent $record): int => $record->visibleRequests()->count()),
                 ])->columns(2),
             Infolists\Components\Section::make('Pengajuan terkait')
                 ->schema([
-                    Infolists\Components\RepeatableEntry::make('requests')
+                    Infolists\Components\RepeatableEntry::make('visibleRequests')
                         ->hiddenLabel()
                         ->schema([
                             Infolists\Components\TextEntry::make('name')
