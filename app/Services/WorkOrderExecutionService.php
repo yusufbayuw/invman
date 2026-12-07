@@ -486,7 +486,7 @@ final class WorkOrderExecutionService
                 $this->reject($label.' belum tercatat untuk hasil aktif.');
             }
         }
-        if ($this->materialSnapshot($ticket) !== $result->material_snapshot) {
+        if ($this->materialSnapshot($ticket) != $result->material_snapshot) {
             $this->reject('Rekonsiliasi material berubah setelah hasil diserahkan.');
         }
         $this->assertEvidence($ticket, $result);

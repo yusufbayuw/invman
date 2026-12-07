@@ -285,6 +285,14 @@ class TicketResource extends Resource
                     Infolists\Components\TextEntry::make('maintenance.final_approved_at')->label('Pengesahan akhir')->dateTime()->placeholder('-'),
                     Infolists\Components\TextEntry::make('maintenance.asset_released_at')->label('Dinyatakan layak pakai')->dateTime()->placeholder('Belum'),
                 ])->columns(2)->collapsible(),
+            Infolists\Components\Section::make('Pelaksanaan dan QC V4')
+                ->visible(fn (Ticket $record) => $record->executionQcEnabled())
+                ->schema([
+                    Infolists\Components\TextEntry::make('execution_summary')->label('Tahap pelaksanaan')
+                        ->state(fn (Ticket $record) => app(\App\Services\WorkOrderExecutionService::class)->summary($record))->columnSpanFull(),
+                    Infolists\Components\TextEntry::make('maintenance.execution_acknowledged_at')->label('Diketahui Supervisor & Manajer')
+                        ->dateTime()->placeholder('Belum lengkap'),
+                ]),
             Infolists\Components\Section::make('Penerimaan & Penilaian Awal')
                 ->visible(fn (Ticket $record): bool => $record->usesAdvancedWorkflow() && $record->maintenance !== null)
                 ->schema([
@@ -499,6 +507,8 @@ class TicketResource extends Resource
             \App\Filament\Resources\RelationManagers\TicketWorkOrderEstimatesRelationManager::class,
             \App\Filament\Resources\RelationManagers\TicketWorkOrderMaterialsRelationManager::class,
             \App\Filament\Resources\RelationManagers\TicketWorkOrderMaterialOrdersRelationManager::class,
+            \App\Filament\Resources\RelationManagers\TicketExecutionResultsRelationManager::class,
+            \App\Filament\Resources\RelationManagers\TicketExecutionProgressRelationManager::class,
             \App\Filament\Resources\RelationManagers\TicketWorkOrderRevisionsRelationManager::class,
             \App\Filament\Resources\RelationManagers\TicketWorkOrderApprovalHistoryRelationManager::class,
             \App\Filament\Resources\RelationManagers\TicketEventsRelationManager::class,
