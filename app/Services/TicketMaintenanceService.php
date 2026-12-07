@@ -97,6 +97,7 @@ class TicketMaintenanceService
                 'approval_notes' => $notes, 'responded_at' => now(),
                 ...$this->sla->deadlines($locked, $priority),
             ])->save();
+            app(WorkOrderBacklogService::class)->reconcileAfterChange($locked, $manager, 'Pekerjaan ditugaskan dan tenggat diperbarui.');
             $this->record($locked, $manager, $overrideReason !== null
                 ? 'maintenance_approval_overridden' : 'maintenance_approved', $old, $priority, $notes);
             if ($overrideReason !== null) {
@@ -235,6 +236,7 @@ class TicketMaintenanceService
             }
             $locked->forceFill(['status' => $to])->save();
             $this->record($locked, $technician, 'maintenance_waiting', $from, $to, $reason);
+            app(WorkOrderBacklogService::class)->reconcileAfterChange($locked, $technician, 'Tahap menunggu material berubah.');
         }, 3);
     }
 
@@ -305,6 +307,7 @@ class TicketMaintenanceService
             ])->save();
             $from = $locked->status;
             $locked->forceFill(['status' => 'resolved', 'resolved_at' => now()])->save();
+            app(WorkOrderBacklogService::class)->reconcileAfterChange($locked, $technician, 'Versi hasil pekerjaan berubah.');
             $this->record($locked, $technician, $overrideReason !== null
                 ? 'maintenance_finish_overridden' : 'maintenance_work_finished', $from, $outcome);
             if ($overrideReason !== null) {
@@ -396,6 +399,9 @@ class TicketMaintenanceService
             }
             app(WorkOrderExecutionService::class)->assertClosure($locked, $case);
             app(WorkOrderCashService::class)->assertTicketSettled($locked);
+            if (! $safe) {
+                app(WorkOrderBacklogService::class)->assertUnresolvedReady($locked);
+            }
             if ($safe && $case->outcome !== 'complete') {
                 $this->reject('Perbaikan sementara/tidak dapat diperbaiki tidak boleh ditandai layak pakai.');
             }
@@ -406,6 +412,8 @@ class TicketMaintenanceService
                 'asset_released_by' => $safe ? $manager->id : $case->asset_released_by,
             ])->save();
             $locked->forceFill(['status' => 'closed', 'closed_at' => now()])->save();
+            app(WorkOrderBacklogService::class)->reconcileAfterChange($locked, $manager, $safe
+                ? 'Pekerjaan dinyatakan layak pakai melalui penutupan yang sah.' : 'Penutupan administratif tanpa pelepasan aset.');
             $this->record($locked, $manager, $overrideReason !== null
                 ? 'maintenance_close_overridden' : 'maintenance_closed', 'resolved',
                 $safe ? 'safe' : 'remain_unavailable', $notes);
@@ -469,6 +477,7 @@ class TicketMaintenanceService
             }
             app(WorkOrderCashService::class)->assertTicketSettled($locked);
             $locked->forceFill(['status' => 'cancelled'])->save();
+            app(WorkOrderBacklogService::class)->reconcileAfterChange($locked, $manager, 'Pengajuan dibatalkan melalui prosedur yang sah.');
             // Administrative cancellation is not a physical safety inspection.
             // Keep the existing hold until a separately verified repair releases it.
             $this->record($locked, $manager, 'maintenance_cancelled', null, 'cancelled', $notes);

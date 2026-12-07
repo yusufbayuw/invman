@@ -78,6 +78,7 @@ final class WorkOrderRevisionService
             ])->save();
             $revision = app(WorkOrderWorkflowService::class)->renewApprovals($locked, $steps);
             $this->recordRevision($locked, $actor, $rejected, $revision, $revisionReason, $before, $plan->dispositionSnapshot(), 'plan');
+            app(WorkOrderBacklogService::class)->reconcileAfterChange($locked, $actor, 'Revisi keputusan penanganan.');
         }, 3);
     }
 
@@ -145,6 +146,7 @@ final class WorkOrderRevisionService
                 ->lockForUpdate()->get();
             $revision = app(WorkOrderWorkflowService::class)->renewApprovals($locked, $steps);
             $this->recordRevision($locked, $actor, $rejected, $revision, $reason, $before, $after);
+            app(WorkOrderBacklogService::class)->reconcileAfterChange($locked, $actor, 'Revisi laporan atau hasil pekerjaan.');
         }, 3);
     }
 

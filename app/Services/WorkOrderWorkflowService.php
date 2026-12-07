@@ -101,6 +101,9 @@ final class WorkOrderWorkflowService
             }
             $steps = $this->validateSteps($locked->steps ?? []);
             $procurementTitles = $locked->procurementTitles();
+            if ($locked->budget_backlog_v4 && ! $locked->execution_qc_v4) {
+                throw ValidationException::withMessages(['workflow' => 'Backlog RKA V4 memerlukan pemeriksaan hasil V4.']);
+            }
             if ($locked->execution_qc_v4 && (! $locked->cash_settlement_v4 || ! $locked->material_procurement_v4)) {
                 throw ValidationException::withMessages(['workflow' => 'Pemeriksaan hasil V4 memerlukan pengadaan dan pertanggungjawaban kas V4.']);
             }
@@ -350,6 +353,9 @@ final class WorkOrderWorkflowService
             }
             if ($approved && $locked->checkpoint === 'start' && $ticket->handlingPlan?->decision === 'defer') {
                 throw ValidationException::withMessages(['decision' => 'Perbarui keputusan penanganan yang ditunda sebelum menyetujui.']);
+            }
+            if ($approved && $locked->checkpoint === 'start') {
+                app(WorkOrderBacklogService::class)->assertPlanReady($ticket);
             }
             $estimateId = null;
             $estimates = app(WorkOrderEstimateService::class);

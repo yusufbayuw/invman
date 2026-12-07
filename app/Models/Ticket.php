@@ -64,6 +64,21 @@ class Ticket extends Model
         return $this->procurement_workflow_id !== null && (bool) $this->procurementWorkflow?->execution_qc_v4;
     }
 
+    public function budgetBacklogEnabled(): bool
+    {
+        return $this->procurement_workflow_id !== null && (bool) $this->procurementWorkflow?->budget_backlog_v4;
+    }
+
+    public function budgetReviews(): HasMany
+    {
+        return $this->hasMany(WorkOrderBudgetReview::class, 'ticket_id');
+    }
+
+    public function workOrderBacklogs(): HasMany
+    {
+        return $this->hasMany(WorkOrderBacklog::class, 'ticket_id');
+    }
+
     public function executionResults(): HasMany
     {
         return $this->hasMany(WorkOrderExecutionResult::class, 'ticket_id');
