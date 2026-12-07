@@ -101,6 +101,9 @@ final class WorkOrderWorkflowService
             }
             $steps = $this->validateSteps($locked->steps ?? []);
             $procurementTitles = $locked->procurementTitles();
+            if ($locked->execution_qc_v4 && (! $locked->cash_settlement_v4 || ! $locked->material_procurement_v4)) {
+                throw ValidationException::withMessages(['workflow' => 'Pemeriksaan hasil V4 memerlukan pengadaan dan pertanggungjawaban kas V4.']);
+            }
             if ($locked->cash_settlement_v4 && ! $locked->material_procurement_v4) {
                 throw ValidationException::withMessages(['workflow' => 'Pertanggungjawaban kas membutuhkan pengadaan material V4.']);
             }
@@ -242,7 +245,7 @@ final class WorkOrderWorkflowService
             return false;
         }
         if ($approval->checkpoint === 'final'
-            && ! (($approval->ticket->status === 'resolved' && $approval->ticket->maintenance?->verified_at)
+            && ! (($this->repairFinalReady($approval->ticket))
                 || $this->nonRepairFinalReady($approval->ticket))) {
             return false;
         }
@@ -288,7 +291,7 @@ final class WorkOrderWorkflowService
         $ticket = $approval->ticket;
         if (($approval->checkpoint === 'start' && ! $this->startDecisionReady($ticket))
             || ($approval->checkpoint === 'final'
-                && ! (($ticket->status === 'resolved' && $ticket->maintenance?->verified_at)
+                && ! (($this->repairFinalReady($ticket))
                     || $this->nonRepairFinalReady($ticket)))) {
             return false;
         }
@@ -296,6 +299,12 @@ final class WorkOrderWorkflowService
             return false;
         }
         return $this->next($ticket, $approval->checkpoint)?->id === $approval->id;
+    }
+
+    private function repairFinalReady(Ticket $ticket): bool
+    {
+        return $ticket->status === 'resolved' && $ticket->maintenance?->verified_at
+            && (! $ticket->executionQcEnabled() || $ticket->maintenance->execution_acknowledged_at);
     }
 
     private function startDecisionReady(Ticket $ticket): bool
@@ -508,7 +517,10 @@ final class WorkOrderWorkflowService
                                 ->where(function (Builder $assignee) use ($user): void {
                                     $assignee->whereNull('assigned_to')->orWhere('assigned_to', '!=', $user->id);
                                 })
-                                ->whereHas('maintenance', fn (Builder $cases) => $cases->whereNotNull('verified_at')))
+                                ->whereHas('maintenance', fn (Builder $cases) => $cases->whereNotNull('verified_at'))
+                                ->where(fn (Builder $qc) => $qc
+                                    ->whereDoesntHave('procurementWorkflow', fn (Builder $profile) => $profile->where('execution_qc_v4', true))
+                                    ->orWhereHas('maintenance', fn (Builder $cases) => $cases->whereNotNull('execution_acknowledged_at'))))
                                 ->orWhereHas('ticket', $this->whereNonRepairFinalReady(...));
                         });
                 });

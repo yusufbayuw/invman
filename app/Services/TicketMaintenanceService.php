@@ -239,7 +239,7 @@ class TicketMaintenanceService
     }
 
     /** @param list<array{name:string,quantity:numeric-string|int|float,unit?:string}> $materials */
-    public function finish(Ticket $ticket, User $technician, string $diagnosis, string $actions, array $materials, string $outcome, ?string $overrideReason = null): void
+    public function finish(Ticket $ticket, User $technician, string $diagnosis, string $actions, array $materials, string $outcome, ?string $overrideReason = null, ?int $expectedExecutionVersion = null, array $evidencePaths = []): void
     {
         if (mb_strlen(trim($diagnosis)) < 5 || mb_strlen(trim($actions)) < 5
             || mb_strlen($diagnosis) > 10000 || mb_strlen($actions) > 10000
@@ -262,9 +262,13 @@ class TicketMaintenanceService
         if ($overrideReason !== null) {
             $overrideReason = app(HierarchyOverrideService::class)->validateReason($overrideReason);
         }
-        DB::transaction(function () use ($ticket, $technician, $diagnosis, $actions, $clean, $outcome, $overrideReason): void {
+        DB::transaction(function () use ($ticket, $technician, $diagnosis, $actions, $clean, $outcome, $overrideReason, $expectedExecutionVersion, $evidencePaths): void {
             $locked = $this->locked($ticket);
             $case = $this->case($locked);
+            $qc = $locked->executionQcEnabled();
+            if ($qc && ($overrideReason !== null || $expectedExecutionVersion === null || $clean !== [])) {
+                $this->reject('Hasil V4 wajib diisi oleh PIC aktif dengan versi, bukti, dan ledger material.');
+            }
             $assignee = User::query()->find($locked->assigned_to);
             if ($overrideReason !== null) {
                 if (! $assignee) {
@@ -276,28 +280,42 @@ class TicketMaintenanceService
             }
             if (($overrideReason === null && ($locked->assigned_to !== $technician->id
                     || ! TicketTeamMember::qualifiesFor($locked, $technician)))
-                || ! $assignee || $locked->status !== 'in_progress' || ! $case->accepted_at) {
+                || ! $assignee || ! ($locked->status === 'in_progress'
+                    || ($qc && $locked->status === 'waiting_parts' && $outcome !== 'complete')) || ! $case->accepted_at) {
                 $this->reject('Hanya teknisi yang menerima tugas dapat mengirim hasil pekerjaan.');
             }
-            app(WorkOrderMaterialsService::class)->assertAllIssued($locked);
+            if (! $qc || $outcome === 'complete') {
+                app(WorkOrderMaterialsService::class)->assertAllIssued($locked);
+            }
             if ($locked->procurement_workflow_id !== null && $locked->no_material_at && $clean !== []) {
                 $this->reject('Catatan hasil tidak dapat mencantumkan material setelah tim mengonfirmasi pekerjaan tanpa material.');
             }
             app(WorkOrderHandlingService::class)->assertReadyForCompletion($locked);
+            if ($qc) {
+                $clean = app(WorkOrderExecutionService::class)->submitResult(
+                    $locked, $case, $technician, $expectedExecutionVersion, trim($diagnosis), trim($actions), $outcome, $evidencePaths,
+                );
+            }
             $case->forceFill([
                 'diagnosis' => trim($diagnosis), 'repair_actions' => trim($actions),
                 'materials' => $clean, 'outcome' => $outcome,
                 'work_finished_at' => now(), 'verified_by' => null,
                 'verified_at' => null, 'final_approved_by' => null, 'final_approved_at' => null,
+                'execution_acknowledged_at' => null,
             ])->save();
+            $from = $locked->status;
             $locked->forceFill(['status' => 'resolved', 'resolved_at' => now()])->save();
             $this->record($locked, $technician, $overrideReason !== null
-                ? 'maintenance_finish_overridden' : 'maintenance_work_finished', 'in_progress', $outcome);
+                ? 'maintenance_finish_overridden' : 'maintenance_work_finished', $from, $outcome);
             if ($overrideReason !== null) {
                 app(HierarchyOverrideService::class)->record($technician, $assignee, 'ticket', $locked->id,
                     'finish_work', $overrideReason, 'in_progress', 'resolved', ['outcome' => $outcome]);
             }
-            DB::afterCommit(function () use ($locked): void {
+            DB::afterCommit(function () use ($locked, $qc): void {
+                if ($qc) {
+                    // V4 stage-specific inbox/notifications are handled by WorkOrderExecutionService.
+                    return;
+                }
                 if ($locked->reporter) {
                     Notification::make()->title('Verifikasi hasil perbaikan: '.$locked->number)
                         ->body('Periksa pekerjaan sebelum tiket ditutup.')->info()
@@ -316,6 +334,9 @@ class TicketMaintenanceService
         DB::transaction(function () use ($ticket, $reporter, $accepted, $notes, $overrideReason): void {
             $locked = $this->locked($ticket);
             $case = $this->case($locked);
+            if ($locked->executionQcEnabled()) {
+                $this->reject('Gunakan pemeriksaan hasil V4 pada versi hasil yang aktif.');
+            }
             $originalReporter = User::query()->find($locked->reporter_id);
             if ($overrideReason !== null) {
                 app(HierarchyOverrideService::class)->authorize(
@@ -373,6 +394,7 @@ class TicketMaintenanceService
                 || $case->final_approved_at) {
                 $this->reject('Perlu persetujuan, hasil teknisi, dan verifikasi pelapor sebelum ditutup.');
             }
+            app(WorkOrderExecutionService::class)->assertClosure($locked, $case);
             app(WorkOrderCashService::class)->assertTicketSettled($locked);
             if ($safe && $case->outcome !== 'complete') {
                 $this->reject('Perbaikan sementara/tidak dapat diperbaiki tidak boleh ditandai layak pakai.');

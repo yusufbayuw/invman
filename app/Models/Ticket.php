@@ -59,6 +59,26 @@ class Ticket extends Model
         return $this->procurement_workflow_id !== null && (bool) $this->procurementWorkflow?->cash_settlement_v4;
     }
 
+    public function executionQcEnabled(): bool
+    {
+        return $this->procurement_workflow_id !== null && (bool) $this->procurementWorkflow?->execution_qc_v4;
+    }
+
+    public function executionResults(): HasMany
+    {
+        return $this->hasMany(WorkOrderExecutionResult::class, 'ticket_id');
+    }
+
+    public function currentExecutionResult(): HasOne
+    {
+        return $this->hasOne(WorkOrderExecutionResult::class, 'ticket_id')->latestOfMany('version');
+    }
+
+    public function executionProgress(): HasMany
+    {
+        return $this->hasMany(WorkOrderExecutionProgress::class, 'ticket_id');
+    }
+
     public function procurementTitles(): ?array
     {
         $workflow = $this->procurementWorkflow;
