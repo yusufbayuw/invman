@@ -117,7 +117,7 @@ class BacklogRka extends Page implements HasTable
                     $this->transitionAction('carry', 'Bawa ke Tahun Berikutnya'),
                     $this->transitionAction('takeover', 'Ambil Tanggung Jawab'),
                     $this->transitionAction('complete', 'Catat Tindak Lanjut Selesai'),
-                ])->label('Tindak Lanjut')->icon('heroicon-o-arrow-path'),
+                ])->label('Tindak Lanjut')->button()->icon('heroicon-o-arrow-path'),
             ])->bulkActions([])
             ->emptyStateHeading('Tidak ada tindak lanjut pada filter ini');
     }

@@ -112,6 +112,21 @@ $upgradedApproval = (array) DB::table('work_order_approvals')->where('id', $appr
 $assert(array_intersect_key($upgradedApproval, $originalApproval) === $originalApproval, 'Original approval identity/decision changed');
 $assert((int) $upgradedApproval['revision'] === 1 && $upgradedApproval['superseded_at'] === null, 'Original approval not retained as active revision one');
 $assert($ticket->workOrderApprovals()->count() === 0, 'Legacy ticket unexpectedly enrolled');
+// Additive V4 migrations must leave historical workflows and tickets opt-out.
+foreach (['material_procurement_v4', 'cash_settlement_v4', 'execution_qc_v4', 'budget_backlog_v4'] as $flag) {
+    $assert(Schema::hasColumn('work_order_workflows', $flag), 'Missing V4 workflow flag: '.$flag);
+    $assert(DB::table('work_order_workflows')->where($flag, true)->count() === 0, 'Legacy workflow automatically enrolled: '.$flag);
+}
+$assert(DB::table('tickets')->whereNotNull('procurement_workflow_id')->count() === 0, 'Legacy ticket acquired a procurement snapshot');
+$assert(Schema::hasColumn('ticket_maintenance_cases', 'execution_acknowledged_at')
+    && DB::table('ticket_maintenance_cases')->whereNotNull('execution_acknowledged_at')->count() === 0, 'Legacy execution acknowledgement fabricated');
+foreach (['work_order_procurement_revisions', 'work_order_cash_entries', 'work_order_cash_completions',
+    'work_order_execution_results', 'work_order_execution_decisions', 'work_order_execution_progress',
+    'work_order_material_dispositions', 'work_order_budget_reviews', 'work_order_backlogs', 'work_order_backlog_events'] as $table) {
+    $assert(Schema::hasTable($table) && DB::table($table)->count() === 0, 'V4 upgrade must create empty ledger: '.$table);
+}
+$assert(! $ticket->fresh()->cashSettlementEnabled() && ! $dynamicTicket->fresh()->executionQcEnabled()
+    && ! $dynamicTicket->fresh()->budgetBacklogEnabled(), 'Historical behavior changed after V4 migration');
 $legacyUser = $user->fresh()->getRawOriginal();
 $roles = $user->roles->pluck('name')->all();
 config(['security.seed_demo_users' => true, 'security.seed_demo_password' => 'Synthetic!Upgrade2026']);
@@ -130,5 +145,5 @@ Artisan::call('db:seed', ['--class' => WorkOrderDemoSeeder::class, '--force' => 
 $assert($first === $counts(), 'Production guards did not stop example seeders');
 echo json_encode(['mysql' => DB::selectOne('select version() v')->v, 'legacy_migrations' => count($paths),
     'upgrade' => 'PASS', 'existing_rows_password_roles_history' => 'unchanged', 'legacy_approval_rows' => 0,
-    'existing_rejected_approval_preserved_as_revision_one' => true,
+    'existing_rejected_approval_preserved_as_revision_one' => true, 'v4_schema' => 'PASS', 'v4_automatic_enrollment' => false,
     'seed_twice' => $first, 'automatic_publish' => false, 'production_demo_guard' => 'PASS'], JSON_PRETTY_PRINT).PHP_EOL;

@@ -371,7 +371,7 @@ class TicketWorkOrderMaterialOrdersRelationManager extends RelationManager
                     ])
                     ->action(fn (WorkOrderMaterialOrder $record, array $data) => app(WorkOrderCashService::class)->download(
                         $record, auth()->user(), (int) $data['entry_id'])),
-            ])->label('Kas Belanja')->icon('heroicon-o-banknotes')
+            ])->label('Kas Belanja')->button()->icon('heroicon-o-banknotes')
                 ->visible(fn (WorkOrderMaterialOrder $record) => $this->mayReadCash($record)),
             Tables\Actions\Action::make('receive')->label('Terima Barang')
                 ->icon('heroicon-o-inbox-arrow-down')->color('info')

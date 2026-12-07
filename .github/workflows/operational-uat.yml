@@ -145,6 +145,13 @@ jobs:
       - name: Capture database invariants after operations
         if: always() && matrix.viewport == 'desktop'
         run: php tests/Support/OperationalUat/state.php
+      - name: Maintenance V4 cash, execution and RKA browser journeys
+        if: always()
+        env:
+          UAT_BROWSER_CHANNEL: chromium
+          UAT_VIEWPORT: ${{ matrix.viewport }}
+          INVMAN_V4_BROWSER_QA: '1'
+        run: node tests/Support/OperationalUat/browser-maintenance-v4.cjs
       - name: Collect sanitized server evidence
         if: always()
         run: php tests/Support/OperationalUat/collect-runtime.php

@@ -193,7 +193,7 @@ class TicketWorkOrderMaterialsRelationManager extends RelationManager
                             ($row->destination ? ' · Tujuan: '.$row->destination : '').
                             ($row->decided_by ? "\n".'Staf #'.$row->decided_by.' · '.$row->decision_notes : ''))->implode("\n\n") ?: 'Belum ada catatan'])
                     ->form([Forms\Components\Textarea::make('history')->label('Riwayat material')->rows(12)->disabled()->dehydrated(false)]),
-            ])->label('Pemakaian Material')->icon('heroicon-o-clipboard-document-list')->visible(fn () => $this->executionEnabled()),
+            ])->label('Pemakaian Material')->button()->icon('heroicon-o-clipboard-document-list')->visible(fn () => $this->executionEnabled()),
             Tables\Actions\Action::make('issue')->label('Serahkan ke Petugas')
                 ->icon('heroicon-o-arrow-right-circle')->color('success')
                 ->visible(fn (WorkOrderMaterialLine $record): bool => $this->mayManage(true)
