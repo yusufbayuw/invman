@@ -44,7 +44,7 @@ class WorkOrderProcurementV4Test extends TestCase
         Filament::setCurrentPanel(Filament::getPanel('admin'));
     }
 
-    private function fixture(bool $publish = true, bool $cash = false, bool $execution = false): array
+    private function fixture(bool $publish = true, bool $cash = false, bool $execution = false, bool $budget = false): array
     {
         $unit = G001M001Unit::query()->create(['name' => 'Unit Material']);
         $reporter = User::factory()->create(['g001_m001_unit_id' => $unit->id]);
@@ -72,7 +72,7 @@ class WorkOrderProcurementV4Test extends TestCase
         }
         $workflow = WorkOrderWorkflow::query()->create([
             'g001_m001_unit_id' => $unit->id, 'created_by' => $admin->id, 'version' => 1, 'status' => 'draft',
-            'assign_job_title_id' => $titles['staff']->id, 'material_procurement_v4' => true, 'cash_settlement_v4' => $cash, 'execution_qc_v4' => $execution,
+            'assign_job_title_id' => $titles['staff']->id, 'material_procurement_v4' => true, 'cash_settlement_v4' => $cash, 'execution_qc_v4' => $execution, 'budget_backlog_v4' => $budget,
             'purchase_supervisor_title_id' => $titles['supervisor']->id, 'purchase_manager_title_id' => $titles['manager']->id,
             'steps' => $steps,
         ]);
@@ -122,6 +122,181 @@ class WorkOrderProcurementV4Test extends TestCase
         } catch (ValidationException $exception) {
             $this->assertNotEmpty($exception->errors());
         }
+    }
+
+    private function rkaData(array $overrides = []): array
+    {
+        return $overrides + [
+            'budget_year' => now()->year, 'availability' => 'unavailable',
+            'estimate_idr' => '3000000', 'available_idr' => '0', 'reference' => 'RKA-UJI-01',
+            'budget_notes' => 'Dokumen anggaran diperiksa; pos belum tersedia.',
+            'target_year' => now()->year + 1, 'risk' => 'high',
+            'recommendation' => 'Usulkan penggantian panel pada anggaran berikutnya.',
+            'due_on' => now()->addDays(30)->toDateString(),
+        ];
+    }
+
+    private function rkaCsv(\App\Services\WorkOrderBacklogService $service, User $actor, int $year): string
+    {
+        ob_start();
+        try {
+            $service->export($actor, $year)->sendContent();
+
+            return (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+    }
+
+    public function test_rka_backlog_gates_replacement_decision_and_survives_administrative_closure(): void
+    {
+        $d = $this->fixture(cash: true, execution: true, budget: true);
+        $ticket = $this->open($d['reporter']);
+        $this->assertTrue($ticket->budgetBacklogEnabled());
+        $handling = app(\App\Services\WorkOrderHandlingService::class);
+        $workflow = app(WorkOrderWorkflowService::class);
+        $rka = app(\App\Services\WorkOrderBacklogService::class);
+        $handling->recordPlan($ticket, $d['staff'], 'replace', null, null, null, 'Panel tidak layak diperbaiki secara ekonomis.', 0);
+        $ticket = $ticket->fresh();
+        $source = $rka->source($ticket);
+        $this->assertSame('replace', $source['reason']);
+        $this->denied(fn () => $handling->acknowledgeNoRepair($ticket, $d['reporter'], 1));
+        $this->denied(fn () => $workflow->decide($workflow->next($ticket, 'start'), $d['supervisor'], true, 'Pemeriksaan anggaran belum dicatat.'));
+        $this->denied(fn () => $rka->record($ticket, $d['reporter'], $source['key'], 0, $this->rkaData()));
+        $this->denied(fn () => $rka->record($ticket, $d['staff'], $source['key'], 0,
+            $this->rkaData(['availability' => 'available'])));
+        $this->denied(fn () => $rka->record($ticket, $d['staff'], $source['key'], 0,
+            $this->rkaData(['estimate_idr' => '3000000.50'])));
+
+        Livewire::actingAs($d['staff'])->test(ViewTicket::class, ['record' => $ticket->id])
+            ->callAction('recordRkaBacklog', data: $this->rkaData())
+            ->assertHasNoActionErrors();
+        $entry = $ticket->workOrderBacklogs()->sole();
+        $this->assertSame('unavailable', $entry->budgetReview->availability);
+        $this->assertSame(3000000, $entry->budgetReview->estimate_idr);
+        $this->assertSame(0, $entry->budgetReview->available_idr);
+        $this->assertSame('open', $entry->status);
+        $this->assertSame(1, $entry->version);
+        $this->assertSame($d['staff']->id, $entry->owner_id);
+
+        $other = User::factory()->create();
+        $otherUnit = G001M001Unit::query()->create(['name' => 'Unit di luar cakupan']);
+        $other->assignRole(config('role.fasilitas'));
+        $this->grant($other, $d['titles']['staff'], $otherUnit);
+        $this->assertFalse($rka->query($other)->exists());
+        $this->assertFalse($rka->query($d['reporter'])->exists());
+        $this->assertTrue($rka->query($d['supervisor'])->whereKey($entry->id)->exists());
+        $this->assertTrue($rka->query($d['manager'])->whereKey($entry->id)->exists());
+        $this->denied(fn () => $rka->transition($entry, $other, 1, 'carry', [
+            'target_year' => now()->year + 2, 'due_on' => now()->addDays(40)->toDateString(), 'notes' => 'Akses unit tidak sesuai.',
+        ]));
+
+        foreach (['supervisor', 'manager'] as $role) {
+            $workflow->decide($workflow->next($ticket->fresh(), 'start'), $d[$role], true, 'Usulan penggantian diketahui dan diperiksa.');
+        }
+        $this->denied(fn () => $rka->record($ticket, $d['staff'], $source['key'], 1, $this->rkaData()));
+        $handling->acknowledgeNoRepair($ticket, $d['reporter'], 1);
+        $handling->closeNoRepair($ticket, $d['staff'], 'Tidak ada pekerjaan teknisi; usulan penggantian dicatat.');
+        $ticket = $ticket->fresh();
+        $this->assertSame('closed', $ticket->status);
+        $this->assertNull($ticket->maintenance->asset_released_at);
+        $this->assertNull($ticket->maintenance->work_finished_at);
+        $this->assertSame('open', $entry->fresh()->status);
+        $this->assertSame($source['key'], $rka->source($ticket)['key']);
+        Livewire::actingAs($d['staff'])->test(\App\Filament\Pages\BacklogRka::class)
+            ->assertCanSeeTableRecords([$entry])
+            ->callTableAction('backlog_carry', $entry->getKey(), [
+                'target_year' => now()->year + 2,
+                'due_on' => now()->addDays(40)->toDateString(), 'notes' => 'Belum masuk alokasi; tinjau pada siklus berikutnya.',
+            ])->assertHasNoTableActionErrors();
+        $entry = $entry->fresh();
+        $this->assertSame(now()->year + 2, $entry->target_year);
+        $this->assertSame(2, $entry->version);
+        $this->assertSame(now()->year + 1, $entry->events()->where('version', 2)->firstOrFail()->before['target_year']);
+        $this->denied(fn () => $rka->transition($entry, $d['staff'], 1, 'submit', ['reference' => 'RKA-STALE', 'notes' => 'Versi form sudah berubah.']));
+        $rka->transition($entry, $d['staff'], 2, 'submit', ['reference' => 'RKA-USUL-01', 'notes' => 'Usulan telah disampaikan secara manual.']);
+        $entry = $entry->fresh();
+        $this->assertStringContainsString('RKA-USUL-01', $this->rkaCsv($rka, $d['manager'], $entry->target_year));
+        $this->denied(fn () => $rka->transition($entry, $d['staff'], $entry->version, 'complete', [
+            'reference' => 'BUKTI-01', 'notes' => 'Pemilik tidak boleh menyelesaikan sendiri.',
+        ]));
+        $rka->transition($entry, $d['manager'], $entry->version, 'complete', [
+            'reference' => 'BA-PENGGANTIAN-01', 'notes' => 'Dokumen penggantian telah diperiksa secara manual.',
+        ]);
+        $this->assertSame('resolved', $entry->fresh()->status);
+        $this->assertSame(4, $entry->events()->count());
+        $this->assertNull($ticket->fresh()->maintenance->asset_released_at);
+        $this->assertStringNotContainsString('RKA-USUL-01', $this->rkaCsv($rka, $d['manager'], $entry->target_year));
+        $this->denied(fn () => $entry->budgetReview->update(['notes' => 'Bukti diubah.']));
+        $this->denied(fn () => $entry->fresh()->delete());
+    }
+
+    public function test_rka_preserves_external_submission_when_plan_changes_and_requires_manual_reconciliation(): void
+    {
+        $d = $this->fixture(cash: true, execution: true, budget: true);
+        $ticket = $this->open($d['reporter']);
+        $handling = app(\App\Services\WorkOrderHandlingService::class);
+        $rka = app(\App\Services\WorkOrderBacklogService::class);
+        $handling->recordPlan($ticket, $d['staff'], 'defer', null, null, null, 'Penanganan ditunda sampai anggaran tersedia.', 0);
+        $ticket = $ticket->fresh();
+        $source = $rka->source($ticket);
+        $entry = $rka->record($ticket, $d['staff'], $source['key'], 0, $this->rkaData([
+            'availability' => 'unknown', 'available_idr' => null, 'reference' => null,
+            'estimate_idr' => null, 'recommendation' => '=FORMULA_UJI tidak boleh dieksekusi sebagai rumus.',
+        ]));
+        $this->assertStringContainsString("'=FORMULA_UJI", $this->rkaCsv($rka, $d['staff'], $entry->target_year));
+        $rka->transition($entry, $d['staff'], 1, 'submit', ['reference' => 'USUL-TUNDA-01', 'notes' => 'Pengajuan telah disampaikan secara manual.']);
+        $this->denied(fn () => $rka->transition($entry->fresh(), $d['staff'], 2, 'carry', [
+            'target_year' => now()->year + 2, 'due_on' => now()->addDays(30)->toDateString(), 'notes' => 'Pengajuan harus direkonsiliasi terlebih dahulu.',
+        ]));
+        $handling->recordPlan($ticket, $d['staff'], 'repair', 'internal', null, null, 'Tim dapat mengerjakan perbaikan dengan metode baru.', 1);
+        $entry = $entry->fresh();
+        $this->assertSame('review_required', $entry->status);
+        $this->assertSame('USUL-TUNDA-01', $entry->external_reference);
+        $this->assertSame('submitted', $entry->events()->where('version', 3)->firstOrFail()->before['status']);
+        $this->assertStringNotContainsString('USUL-TUNDA-01', $this->rkaCsv($rka, $d['staff'], $entry->target_year));
+        $this->denied(fn () => $rka->record($ticket->fresh(), $d['staff'], $source['key'], 3, $this->rkaData()));
+        $rka->transition($entry, $d['staff'], 3, 'withdraw', [
+            'reference' => 'BA-TARIK-01', 'notes' => 'Pengajuan lama ditarik dari daftar RKA secara manual.',
+        ]);
+        $entry = $entry->fresh();
+        $this->assertSame('superseded', $entry->status);
+        $this->assertNull($entry->external_reference);
+        $this->assertSame('USUL-TUNDA-01', $entry->events()->where('version', 4)->firstOrFail()->before['external_reference']);
+    }
+
+    public function test_rka_is_required_to_close_a_temporary_result_without_releasing_asset_safety(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $d = $this->fixture(cash: true, execution: true, budget: true);
+        $ticket = $this->start($d);
+        $maintenance = app(TicketMaintenanceService::class);
+        $execution = app(\App\Services\WorkOrderExecutionService::class);
+        $rka = app(\App\Services\WorkOrderBacklogService::class);
+        $line = $this->materials->addRequirement($ticket, $d['team'], 'Suku cadang', 'pcs', 1);
+        $this->materials->allocateStock($line, $d['staff'], 0, 'Gudang fisik A');
+        $maintenance->waiting($ticket, $d['team'], true, 'Suku cadang belum tersedia.');
+        $waiting = $rka->source($ticket->fresh());
+        $this->assertSame('pending', $waiting['kind']);
+        $pending = $rka->record($ticket->fresh(), $d['staff'], $waiting['key'], 0, $this->rkaData());
+        $proof = $this->executionProof($d['team'], 47);
+        $maintenance->finish($ticket, $d['team'], 'Suku cadang kosong.', 'Penanganan sementara dilakukan.', [], 'temporary',
+            expectedExecutionVersion: 0, evidencePaths: [$proof]);
+        $this->assertSame('superseded', $pending->fresh()->status);
+        $result = $ticket->executionResults()->sole();
+        foreach (['staff', 'reporter', 'supervisor', 'manager'] as $stage) {
+            $execution->decide($ticket, $d[$stage], $result->id, $stage, true, 'Hasil sementara telah diperiksa atau diketahui.');
+        }
+        $this->denied(fn () => $maintenance->close($ticket, $d['staff'], false, 'Belum ada tindak lanjut RKA.'));
+        $source = $rka->source($ticket->fresh());
+        $this->assertSame('temporary', $source['reason']);
+        $followup = $rka->record($ticket->fresh(), $d['staff'], $source['key'], 0, $this->rkaData());
+        $this->denied(fn () => $maintenance->close($ticket, $d['staff'], true, 'Tidak boleh menganggap aset aman.'));
+        $maintenance->close($ticket, $d['staff'], false, 'Pekerjaan sementara selesai secara administratif.');
+        $this->assertSame('closed', $ticket->fresh()->status);
+        $this->assertNull($ticket->fresh()->maintenance->asset_released_at);
+        $this->assertSame('open', $followup->fresh()->status);
+        $this->assertSame($source['key'], $rka->source($ticket->fresh())['key']);
     }
 
     private function executionProof(User $actor, int $width): string
