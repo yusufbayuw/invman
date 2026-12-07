@@ -434,6 +434,7 @@ final class WorkOrderExecutionService
                 $case->forceFill(['work_finished_at' => null, 'verified_by' => null, 'verified_at' => null,
                     'execution_acknowledged_at' => null, 'final_approved_by' => null, 'final_approved_at' => null])->save();
                 $locked->forceFill(['status' => 'in_progress', 'resolved_at' => null])->save();
+                app(WorkOrderBacklogService::class)->reconcileAfterChange($locked, $actor, 'QC menolak hasil; pekerjaan kembali ke PIC.');
                 $final = $locked->workOrderApprovals()->where('checkpoint', 'final')->orderBy('id')->lockForUpdate()->get();
                 if ($final->isNotEmpty()) {
                     app(WorkOrderWorkflowService::class)->renewApprovals($locked, $final);

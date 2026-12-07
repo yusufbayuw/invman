@@ -75,6 +75,7 @@ final class WorkOrderHandlingService
             $plan->forceFill($values + [
                 'version' => $version + 1, 'recorded_by' => $actor->id, 'recorded_at' => now(),
             ])->save();
+            app(WorkOrderBacklogService::class)->reconcileAfterChange($locked, $actor, 'Versi keputusan penanganan berubah.');
             $this->audit($locked, $actor, 'work_order_handling_decided', $from, $decision,
                 $values['reason'].'; pelaksana: '.($values['execution_mode'] ?? 'tidak ada'));
 
@@ -161,6 +162,7 @@ final class WorkOrderHandlingService
                 || ($expectedVersion === null && $this->hasDispositionRevision($locked, lock: true))) {
                 $this->reject('Keputusan penanganan telah berubah. Baca versi terbaru sebelum mengonfirmasi.');
             }
+            app(WorkOrderBacklogService::class)->assertPlanReady($locked);
             $plan->forceFill(['acknowledged_by' => $reporter->id, 'acknowledged_at' => now()])->save();
             $this->audit($locked, $reporter, 'work_order_no_repair_acknowledged', (string) $plan->version, $plan->decision,
                 'Pelapor mengetahui keputusan; bukan verifikasi pekerjaan selesai.');
@@ -185,6 +187,8 @@ final class WorkOrderHandlingService
             $workflow = app(WorkOrderWorkflowService::class);
             $workflow->assertReady($locked, 'start');
             $workflow->assertReady($locked, 'final');
+            app(WorkOrderBacklogService::class)->assertPlanReady($locked);
+            app(WorkOrderCashService::class)->assertTicketSettled($locked);
             $locked->maintenance->forceFill([
                 'outcome' => 'unrepairable',
                 'closure_notes' => trim($notes),

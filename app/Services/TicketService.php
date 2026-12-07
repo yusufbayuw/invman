@@ -416,6 +416,7 @@ class TicketService
                 || $locked->assets()->exists()) {
                 throw ValidationException::withMessages(['asset_id' => 'Tiket tidak dapat ditautkan ke aset lain.']);
             }
+            app(WorkOrderBacklogService::class)->assertCanLinkAsset($locked);
             $asset = $this->lockUnchangedAsset($asset, $actor);
             $locked->assets()->create(['asset_type' => $asset['type'], 'asset_id' => $asset['id']]);
             if (! $locked->g002_m003_item_management_id && $asset['management']) {
@@ -425,6 +426,7 @@ class TicketService
                 $locked->maintenance->forceFill(['asset_hold_at' => now()])->save();
             }
             $this->event($locked, $actor->id, 'asset_linked', null, $asset['type'].':'.$asset['id']);
+            app(WorkOrderBacklogService::class)->reconcileAfterChange($locked, $actor, 'Identitas aset terkait berubah.');
             return $locked;
         }, 3);
         $this->notifyTeam($record);

@@ -12,7 +12,7 @@ class WorkOrderWorkflow extends Model
     protected $fillable = [
         'g001_m001_unit_id', 'version', 'status', 'steps', 'assign_job_title_id',
         'close_job_title_id', 'dispatch_job_title_id', 'created_by', 'published_at',
-        'material_procurement_v4', 'purchase_supervisor_title_id', 'purchase_manager_title_id', 'cash_settlement_v4', 'execution_qc_v4',
+        'material_procurement_v4', 'purchase_supervisor_title_id', 'purchase_manager_title_id', 'cash_settlement_v4', 'execution_qc_v4', 'budget_backlog_v4',
     ];
 
     protected $casts = [
@@ -20,6 +20,7 @@ class WorkOrderWorkflow extends Model
         'material_procurement_v4' => 'boolean',
         'cash_settlement_v4' => 'boolean',
         'execution_qc_v4' => 'boolean',
+        'budget_backlog_v4' => 'boolean',
         'version' => 'integer',
         'published_at' => 'datetime',
     ];
