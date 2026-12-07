@@ -1,0 +1,30 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Validation\ValidationException;
+
+class WorkOrderCashEntry extends Model
+{
+    public $timestamps = false;
+    protected $guarded = ['*'];
+    protected $hidden = ['evidence_path', 'invoice_key', 'evidence_sha256'];
+    protected $casts = [
+        'amount' => 'integer', 'quantity' => 'decimal:3',
+        'recorded_at' => 'datetime', 'decided_at' => 'datetime',
+    ];
+
+    protected static function booted(): void
+    {
+        static::deleting(fn (): never => throw ValidationException::withMessages(['cash' => 'Histori kas tidak dapat dihapus.']));
+        static::updating(function (self $entry): void {
+            if ($entry->getOriginal('status') !== 'pending'
+                || ! in_array($entry->status, ['confirmed', 'rejected'], true)
+                || ! $entry->decided_by || ! $entry->decided_at || ! $entry->decision_note
+                || array_diff(array_keys($entry->getDirty()), ['status', 'decided_by', 'decided_at', 'decision_note'])) {
+                throw ValidationException::withMessages(['cash' => 'Hanya keputusan pertama atas transaksi tertunda dapat dicatat.']);
+            }
+        });
+    }
+}

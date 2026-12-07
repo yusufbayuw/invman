@@ -101,6 +101,9 @@ final class WorkOrderWorkflowService
             }
             $steps = $this->validateSteps($locked->steps ?? []);
             $procurementTitles = $locked->procurementTitles();
+            if ($locked->cash_settlement_v4 && ! $locked->material_procurement_v4) {
+                throw ValidationException::withMessages(['workflow' => 'Pertanggungjawaban kas membutuhkan pengadaan material V4.']);
+            }
             if ($locked->material_procurement_v4 && (! $procurementTitles
                 || ! $this->hasOrderedProcurementStart($steps, $procurementTitles))) {
                 throw ValidationException::withMessages(['workflow' =>

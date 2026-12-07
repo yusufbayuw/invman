@@ -55,6 +55,10 @@ class WorkOrderWorkflowResource extends Resource
             Forms\Components\Toggle::make('material_procurement_v4')->label('Aktifkan pengadaan material V4')
                 ->default(false)->live()
                 ->helperText('Berlaku pada tiket baru setelah publikasi manual. Atur tahap awal supervisor lalu manajer dengan jabatan yang sama seperti pengadaan.'),
+            Forms\Components\Toggle::make('cash_settlement_v4')->label('Wajibkan pertanggungjawaban uang belanja V4')
+                ->default(false)
+                ->visible(fn (Forms\Get $get): bool => (bool) $get('material_procurement_v4'))
+                ->helperText('Tiket baru memakai versi ini. Pembelian tunai harus dipertanggungjawabkan sebelum penutupan.'),
             Forms\Components\Select::make('purchase_supervisor_title_id')->label('Jabatan supervisor pengadaan')
                 ->relationship('purchaseSupervisorTitle', 'name', fn ($query) => $query->where('is_active', true))->searchable()
                 ->visible(fn (Forms\Get $get): bool => (bool) $get('material_procurement_v4'))

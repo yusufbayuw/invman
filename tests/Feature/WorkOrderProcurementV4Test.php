@@ -44,7 +44,7 @@ class WorkOrderProcurementV4Test extends TestCase
         Filament::setCurrentPanel(Filament::getPanel('admin'));
     }
 
-    private function fixture(bool $publish = true): array
+    private function fixture(bool $publish = true, bool $cash = false): array
     {
         $unit = G001M001Unit::query()->create(['name' => 'Unit Material']);
         $reporter = User::factory()->create(['g001_m001_unit_id' => $unit->id]);
@@ -72,7 +72,7 @@ class WorkOrderProcurementV4Test extends TestCase
         }
         $workflow = WorkOrderWorkflow::query()->create([
             'g001_m001_unit_id' => $unit->id, 'created_by' => $admin->id, 'version' => 1, 'status' => 'draft',
-            'assign_job_title_id' => $titles['staff']->id, 'material_procurement_v4' => true,
+            'assign_job_title_id' => $titles['staff']->id, 'material_procurement_v4' => true, 'cash_settlement_v4' => $cash,
             'purchase_supervisor_title_id' => $titles['supervisor']->id, 'purchase_manager_title_id' => $titles['manager']->id,
             'steps' => $steps,
         ]);
@@ -122,6 +122,60 @@ class WorkOrderProcurementV4Test extends TestCase
         } catch (ValidationException $exception) {
             $this->assertNotEmpty($exception->errors());
         }
+    }
+
+    public function test_cash_requires_exact_approval_custody_receipt_and_return_before_closure(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $d = $this->fixture(cash: true);
+        $ticket = $this->start($d);
+        $this->assertTrue($ticket->cashSettlementEnabled());
+        $cash = app(\App\Services\WorkOrderCashService::class);
+        $line = $this->materials->addRequirement($ticket, $d['team'], 'Panel', 'lembar', 2);
+        $this->materials->allocateStock($line, $d['staff'], 0, 'Gudang fisik');
+        $order = $this->materials->submitShortage($line, $d['team'], 2, 'Panel tidak tersedia.', (string) Str::uuid());
+        $revision = $this->materials->reviewShortage($order, $d['staff'], null, 2, 'Panel tahan lembap', 1000000, 'RKA-01', 'Periksa kebutuhan dan anggaran.');
+        $this->denied(fn () => $cash->advance($order, $d['staff'], $revision->id, 1000000, 'ADV-01', (string) Str::uuid()));
+        foreach (['supervisor', 'manager'] as $role) {
+            $this->materials->decideProcurement($order, $d[$role], $revision->id, $role, 'approved', 'Anggaran dan kebutuhan sesuai.');
+        }
+        $this->denied(fn () => $this->materials->placeProcurementOrder($order, $d['staff'], $revision->id, 'Toko Panel', 'PO-01', 1000000));
+        $this->denied(fn () => $cash->advance($order, $d['team'], $revision->id, 1000000, 'ADV-01', (string) Str::uuid()));
+        $key = (string) Str::uuid();
+        $advance = $cash->advance($order, $d['staff'], $revision->id, 1000000, 'ADV-01', $key);
+        $this->denied(fn () => $cash->advance($order, $d['staff'], $revision->id, 1, 'ADV-02', (string) Str::uuid()));
+        $this->denied(fn () => $cash->advance($order, $d['staff'], $revision->id, 1000000, 'ADV-01', $key));
+        $this->denied(fn () => $this->materials->cancelProcurement($order, $d['staff'], $revision->id, 'Tidak boleh membatalkan dana tertunda.'));
+        $this->denied(fn () => $cash->decide($order, $d['staff'], $revision->id, $advance->id, 'staff', true, 'Tidak boleh mengonfirmasi sendiri.'));
+        $cash->decide($order, $d['team'], $revision->id, $advance->id, 'team', true, 'Uang diterima lengkap.');
+        $this->materials->placeProcurementOrder($order, $d['staff'], $revision->id, 'Toko Panel', 'PO-01', 1000000);
+        $invoice = \Illuminate\Http\UploadedFile::fake()->image('nota.png');
+        $expense = $cash->expense($order, $d['team'], $revision->id, $advance->id, 850000, 2, 'Toko Panel', 'INV-01', $invoice, (string) Str::uuid());
+        $this->denied(fn () => $cash->summary($order, $d['reporter']));
+        $this->denied(fn () => $cash->download($order, $d['reporter'], $expense->id));
+        $this->denied(fn () => $cash->returnCash($order, $d['team'], $revision->id, $advance->id, 150001, 'RET-01', (string) Str::uuid()));
+        $this->assertSame(1000000, $cash->summary($order, $d['staff'])->outstanding);
+        $this->denied(fn () => $cash->declareDone($order, $d['team'], $revision->id, 'Nota masih menunggu.'));
+        $cash->decide($order, $d['staff'], $revision->id, $expense->id, 'staff', true, 'Nota dan jumlah pembelian cocok.');
+        $cash->declareDone($order, $d['team'], $revision->id, 'Tidak ada material lain yang harus dibeli.');
+        $return = $cash->returnCash($order, $d['team'], $revision->id, $advance->id, 150000, 'RET-01', (string) Str::uuid());
+        $this->assertSame(150000, $cash->summary($order, $d['staff'])->outstanding);
+
+        $inspector = User::factory()->create();
+        $inspector->assignRole(config('role.fasilitas'));
+        $this->grant($inspector, $d['titles']['staff'], $d['unit']);
+        $receipt = $this->materials->receive($order, $d['staff'], 2, 'SJ-01');
+        $this->materials->inspect($receipt, $inspector, 2, 'Barang sesuai dan layak.');
+        $this->materials->issue($line, $d['staff'], 2);
+        $maintenance = app(TicketMaintenanceService::class);
+        $maintenance->finish($ticket, $d['team'], 'Panel rusak.', 'Panel diganti dan diuji.', [['name' => 'Panel', 'quantity' => 2, 'unit' => 'lembar']], 'complete');
+        $maintenance->verify($ticket, $d['reporter'], true);
+        $this->denied(fn () => $maintenance->close($ticket, $d['staff'], true, 'Kas belum direkonsiliasi.'));
+        $this->assertSame('resolved', $ticket->fresh()->status);
+        $cash->decide($order, $d['staff'], $revision->id, $return->id, 'staff', true, 'Uang kembalian sudah diterima.');
+        $this->assertTrue($cash->summary($order, $d['staff'])->isSettled());
+        $maintenance->close($ticket, $d['staff'], true, 'Kas sudah direkonsiliasi.');
+        $this->assertSame('closed', $ticket->fresh()->status);
     }
 
     public function test_native_material_workflow_reaches_issue_through_two_separate_approvals_and_independent_qc(): void

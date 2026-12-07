@@ -128,6 +128,46 @@ final class WorkOrderMaterialsService
         return $actor && app(ModuleManager::class)->enabled('work_orders') && $this->procurementActor($ticket, $actor, 'staff');
     }
 
+    /** Cash authority extends only to settlement of already assigned, accepted V4 work. */
+    public function mayUseCash(Ticket $ticket, ?User $actor, string $role): bool
+    {
+        return $actor && in_array($role, ['staff', 'team'], true)
+            && $ticket->cashSettlementEnabled()
+            && app(ModuleManager::class)->ticketEnabled($ticket)
+            && app(TicketVisibility::class)->canView($actor, $ticket)
+            && $this->procurementActor($ticket, $actor, $role);
+    }
+
+    /** Caller must own the transaction; preserve B's ticket/line/order/revision lock order. */
+    public function cashContextForWrite(WorkOrderMaterialOrder $order, User $actor, int $expectedRevisionId, string $role): array
+    {
+        if (DB::transactionLevel() < 1) {
+            throw new \LogicException('Cash ledger requires a transaction.');
+        }
+        [$ticket, $line] = $this->lineForWrite($order->line);
+        app(ModuleManager::class)->assertTicketEnabled($ticket);
+        $locked = $line->orders()->where('ticket_id', $ticket->id)->lockForUpdate()->findOrFail($order->id);
+        $revision = $locked->revisions()->orderByDesc('version')->lockForUpdate()->first();
+        $this->assertRevision($revision, $expectedRevisionId);
+        $this->assertApprovedRevision($ticket, $line, $locked, $revision);
+        if (! $ticket->usesAdvancedWorkflow() || ! $ticket->maintenance?->accepted_at
+            || ! in_array($ticket->status, ['in_progress', 'waiting_parts', 'resolved'], true)
+            || ($ticket->handlingPlan && $ticket->handlingPlan->decision !== 'repair')
+            || ! in_array($locked->status, ['approved', 'ordered'], true)
+            || $locked->requested_quantity === null
+            || ($locked->status === 'ordered' && (! $locked->ordered_at || $locked->amount !== $revision->estimate_idr))) {
+            $this->reject('Tahap pengadaan atau pekerjaan tidak siap untuk kas.');
+        }
+        $authority = WorkOrderAuthoritySnapshot::lock([$actor->id, $ticket->assigned_to]);
+        $fresh = $authority->user($actor->id);
+        if (! $this->mayUseCash($ticket, $fresh, $role)
+            || ! $this->procurementActor($ticket, $fresh, $role, $authority)) {
+            $this->reject('Kewenangan kas aktif dalam cakupan tiket diperlukan.');
+        }
+
+        return [$ticket, $line, $locked, $revision, $fresh, $authority];
+    }
+
     private function lineForWrite(WorkOrderMaterialLine $line): array
     {
         $ticket = Ticket::query()->lockForUpdate()->findOrFail($line->ticket_id);
@@ -423,6 +463,9 @@ final class WorkOrderMaterialsService
         return DB::transaction(function () use ($order, $actor, $expectedRevisionId, $qty, $specification, $estimate, $budget, $notes): WorkOrderProcurementRevision {
             [$ticket, $line, $locked, $previous] = $this->procurementForWrite($order, $actor, 'staff');
             $this->assertRevision($previous, $expectedRevisionId);
+            if ($previous && $ticket->cashSettlementEnabled()) {
+                app(WorkOrderCashService::class)->assertRevisionCanChange($previous);
+            }
             if (! in_array($locked->status, ['staff_review', 'revision_requested', 'approved'], true)
                 || $locked->requested_by === $actor->id) {
                 $this->reject('Tinjauan harus dilakukan staf selain pemohon dan hanya pada tahap yang sesuai.');
@@ -480,6 +523,9 @@ final class WorkOrderMaterialsService
         DB::transaction(function () use ($order, $actor, $expectedRevisionId, $reason): void {
             [$ticket, , $locked, $revision] = $this->procurementForWrite($order, $actor, 'staff');
             $this->assertRevision($revision, $expectedRevisionId);
+            if ($revision && $ticket->cashSettlementEnabled()) {
+                app(WorkOrderCashService::class)->assertRevisionCanChange($revision);
+            }
             if (! in_array($locked->status, ['staff_review', 'supervisor_review', 'manager_review', 'revision_requested', 'approved'], true)) {
                 $this->reject('Pembatalan hanya berlaku sebelum pembelian dicatat.');
             }
@@ -538,6 +584,9 @@ final class WorkOrderMaterialsService
             if ($locked->status !== 'approved' || $amount !== $revision->estimate_idr
                 || $this->milli($revision->quantity) > $this->totals($line, forWrite: true, excludingOrder: $locked->id)['shortage']) {
                 $this->reject('Jumlah, nominal, atau tahap pembelian berubah. Ajukan tinjauan dan persetujuan ulang.');
+            }
+            if ($ticket->cashSettlementEnabled()) {
+                app(WorkOrderCashService::class)->assertFundingReady($revision);
             }
             $this->recordOrder($ticket, $locked, $actor, $vendor, $reference, $amount);
         }, 3);
