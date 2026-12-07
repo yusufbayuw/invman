@@ -309,8 +309,9 @@ class LoanHandoverPdfTest extends TestCase
     public function test_only_local_safe_images_are_inlined_and_notes_are_escaped(): void
     {
         [$borrower, $manager, , $reservation] = $this->room();
-        config()->set('filament.default_filesystem_disk', 'local');
+        config()->set('filament.default_filesystem_disk', 'public');
         Storage::fake('local');
+        Storage::fake('public');
         $pixel = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL/nwAAAABJRU5ErkJggg==');
         Storage::disk('local')->put('loan-checkout-receipts/evidence.png', $pixel);
         LoanHandoverReceipt::query()->create([
@@ -331,6 +332,13 @@ class LoanHandoverPdfTest extends TestCase
         $html = view('pdf.loans.handover-evidence', $data)->render();
         $this->assertStringNotContainsString('<script>', $html);
         $this->assertStringContainsString('&lt;script&gt;', $html);
+
+        Storage::disk('public')->put('loan-checkout-receipts/legacy.png', $pixel);
+        $reservation->outboundReceipt->forceFill([
+            'proof_path' => 'loan-checkout-receipts/legacy.png',
+        ])->save();
+        $data = app(LoanHandoverDocumentService::class)->document('room', $reservation->fresh());
+        $this->assertStringStartsWith('data:image/png;base64,', $data['checkout']['proofImage']);
 
         $reservation->outboundReceipt->forceFill([
             'proof_path' => 'https://evil.example/test.png',

@@ -334,12 +334,12 @@ class VehicleReservationRelationManager extends RelationManager
                             ->required(fn (Forms\Get $get): bool => ! $get('is_ok')),
                         Forms\Components\FileUpload::make('photo')
                             ->label('Foto kondisi aset')
-                            ->directory('loan-return-checklists')
+                            ->disk('local')->visibility('private')->directory('loan-return-checklists')
                             ->image()
                             ->maxSize(5120),
                         Forms\Components\FileUpload::make('proof_path')
                             ->label('Bukti serah-terima')
-                            ->directory('loan-return-receipts')
+                            ->disk('local')->visibility('private')->directory('loan-return-receipts')
                             ->maxSize(5120),
                         Forms\Components\Textarea::make('receipt_notes')
                             ->label('Catatan serah-terima'),
@@ -359,10 +359,10 @@ class VehicleReservationRelationManager extends RelationManager
                             ->required(fn (Forms\Get $get): bool => ! $get('is_ok')),
                         Forms\Components\FileUpload::make('photo')
                             ->label('Foto kondisi aset')
-                            ->directory('loan-return-checklists')->image()->maxSize(5120),
+                            ->disk('local')->visibility('private')->directory('loan-return-checklists')->image()->maxSize(5120),
                         Forms\Components\FileUpload::make('proof_path')
                             ->label('Bukti serah-terima')
-                            ->directory('loan-return-receipts')->maxSize(5120),
+                            ->disk('local')->visibility('private')->directory('loan-return-receipts')->maxSize(5120),
                     ])
                     ->action(fn ($record, array $data) => app(LoanRequestService::class)->requestReservationReturn(
                         'vehicle', $record->getKey(), $data,

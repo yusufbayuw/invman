@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Validation\ValidationException;
 
 class Ticket extends Model
@@ -18,7 +19,7 @@ class Ticket extends Model
         'source_key', 'title', 'description', 'location', 'reported_urgency', 'priority', 'status', 'resolved_at', 'closed_at',
     ];
 
-    protected $casts = ['resolved_at' => 'datetime', 'closed_at' => 'datetime'];
+    protected $casts = ['resolved_at' => 'datetime', 'closed_at' => 'datetime', 'no_material_at' => 'datetime'];
 
     protected static function booted(): void
     {
@@ -29,6 +30,9 @@ class Ticket extends Model
             }
         });
         static::updating(function (self $ticket): void {
+            if ($ticket->isDirty('procurement_workflow_id') && $ticket->getOriginal('procurement_workflow_id') !== null) {
+                throw ValidationException::withMessages(['workflow' => 'Snapshot pengadaan tiket tidak dapat diubah.']);
+            }
             if ($ticket->isDirty('workflow_mode')) {
                 throw ValidationException::withMessages(['workflow_mode' => 'Mode penanganan tiket tidak dapat diubah.']);
             }
@@ -45,6 +49,20 @@ class Ticket extends Model
         return $this->workflow_mode !== 'simple';
     }
 
+    public function procurementWorkflow(): BelongsTo
+    {
+        return $this->belongsTo(WorkOrderWorkflow::class, 'procurement_workflow_id');
+    }
+
+    public function procurementTitles(): ?array
+    {
+        $workflow = $this->procurementWorkflow;
+
+        return $workflow?->status === 'published'
+            && ($workflow->g001_m001_unit_id === null || $workflow->g001_m001_unit_id === $this->g001_m001_unit_id)
+            ? $workflow->procurementTitles() : null;
+    }
+
     public function operationalOverrides(): HasMany
     {
         return $this->hasMany(OperationalOverride::class, 'entity_id', 'id')
@@ -59,6 +77,9 @@ class Ticket extends Model
     public function activity(): BelongsTo { return $this->belongsTo(G004M008Activity::class, 'g004_m008_activity_id'); }
     public function maintenance(): \Illuminate\Database\Eloquent\Relations\HasOne { return $this->hasOne(TicketMaintenanceCase::class, 'ticket_id'); }
     public function handlingPlan(): \Illuminate\Database\Eloquent\Relations\HasOne { return $this->hasOne(WorkOrderHandlingPlan::class, 'ticket_id'); }
+    public function workOrderIntake(): HasOne { return $this->hasOne(WorkOrderIntake::class, 'ticket_id'); }
+    public function workOrderAssessments(): HasMany { return $this->hasMany(WorkOrderAssessment::class, 'ticket_id'); }
+    public function workOrderConsultations(): HasMany { return $this->hasMany(WorkOrderConsultation::class, 'ticket_id'); }
     public function workOrderMaterials(): HasMany { return $this->hasMany(WorkOrderMaterialLine::class, 'ticket_id'); }
     public function materialPurchaseOrders(): HasMany { return $this->hasMany(WorkOrderMaterialOrder::class, 'ticket_id'); }
     public function assets(): HasMany { return $this->hasMany(TicketAssetLink::class); }

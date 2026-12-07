@@ -3,6 +3,7 @@
 namespace App\Filament\Pages;
 
 use App\Filament\Resources\G004M008ActivityResource;
+use App\Filament\Support\LoanBorrowerForm;
 use App\Services\LoanEventService;
 use App\Services\LoanAvailabilityService;
 use App\Services\LoanRequestService;
@@ -142,6 +143,9 @@ class PeminjamanCepat extends Page implements HasForms
                 Section::make('3. Kegiatan dan alasan peminjaman')
                     ->description('Gunakan satu kegiatan yang sama untuk menelusuri beberapa pengajuan terpisah.')
                     ->schema([
+                        LoanBorrowerForm::borrower()
+                            ->afterStateUpdated(fn (Set $set) => $set('existing_activity_id', null)),
+                        LoanBorrowerForm::reason(),
                         Select::make('activity_mode')
                             ->label('Kegiatan')
                             ->options([
@@ -158,7 +162,9 @@ class PeminjamanCepat extends Page implements HasForms
                             }),
                         Select::make('existing_activity_id')
                             ->label('Kegiatan yang sudah ada (unit Anda)')
-                            ->options(fn (): array => app(LoanEventService::class)->options(auth()->user()))
+                            ->options(fn (Get $get): array => app(LoanEventService::class)->options(
+                                LoanBorrowerForm::requester($get('on_behalf_of')),
+                            ))
                             ->searchable()
                             ->preload()
                             ->required(fn (Get $get): bool => $get('activity_mode') === 'existing')
@@ -180,10 +186,10 @@ class PeminjamanCepat extends Page implements HasForms
                             ->columnSpanFull(),
                         Placeholder::make('requester')
                             ->label('Pemohon')
-                            ->content(fn (): string => auth()->user()?->name ?? '-'),
+                            ->content(fn (Get $get): string => LoanBorrowerForm::requester($get('on_behalf_of'))?->name ?? '-'),
                         Placeholder::make('unit')
                             ->label('Unit')
-                            ->content(fn (): string => auth()->user()?->unit?->name ?? 'Belum diatur'),
+                            ->content(fn (Get $get): string => LoanBorrowerForm::requester($get('on_behalf_of'))?->unit?->name ?? 'Belum diatur'),
                     ])
                     ->columns(2),
             ])
@@ -215,6 +221,8 @@ class PeminjamanCepat extends Page implements HasForms
         abort_unless(static::canAccess(), 403);
 
         $data = $this->form->getState();
+        $actor = auth()->user();
+        $borrower = $actor->isFacility() ? LoanBorrowerForm::requiredBorrower($data['on_behalf_of'] ?? null) : $actor;
         $type = $data['type'] ?? null;
         $assetId = $data['asset_id'] ?? null;
 
@@ -240,7 +248,7 @@ class PeminjamanCepat extends Page implements HasForms
         }
 
         [$event, $legacyRoot] = $mode === 'existing'
-            ? app(LoanEventService::class)->resolveSelection(auth()->user(), $data['existing_activity_id'] ?? null)
+            ? app(LoanEventService::class)->resolveSelection($borrower, $data['existing_activity_id'] ?? null)
             : [null, null];
         $purpose = $event?->name ?? trim((string) ($data['purpose'] ?? ''));
 
@@ -264,7 +272,10 @@ class PeminjamanCepat extends Page implements HasForms
             $payload['related_activity_id'] = $legacyRoot->id;
         }
 
-        $activity = app(LoanRequestService::class)->submit(auth()->user(), $payload);
+        $service = app(LoanRequestService::class);
+        $activity = $actor->isFacility()
+            ? $service->submitOnBehalf($actor, $borrower, $payload, (string) ($data['override_reason'] ?? ''))
+            : $service->submit($borrower, $payload);
 
         Notification::make()
             ->title('Peminjaman berhasil diajukan')

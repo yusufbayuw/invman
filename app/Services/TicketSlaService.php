@@ -15,10 +15,11 @@ class TicketSlaService
         $targets = config('ticket_sla.targets.'.($priority ?: $ticket->priority),
             config('ticket_sla.targets.normal'));
         $start = $ticket->created_at ?: now();
+        $storageZone = config('app.timezone');
 
         return [
-            'response_due_at' => $this->addWorkingMinutes($start, (int) $targets['response_minutes']),
-            'resolution_due_at' => $this->addWorkingMinutes($start, (int) $targets['resolution_minutes']),
+            'response_due_at' => $this->addWorkingMinutes($start, (int) $targets['response_minutes'])->setTimezone($storageZone),
+            'resolution_due_at' => $this->addWorkingMinutes($start, (int) $targets['resolution_minutes'])->setTimezone($storageZone),
         ];
     }
 
@@ -30,7 +31,7 @@ class TicketSlaService
         $holidays = config('ticket_sla.holidays', []);
         [$startH, $startM] = array_map('intval', explode(':', config('ticket_sla.workday_start', '08:00')));
         [$endH, $endM] = array_map('intval', explode(':', config('ticket_sla.workday_end', '17:00')));
-        $remaining = max(0, $minutes);
+        $remaining = max(0, $minutes) * 60;
 
         // Explicit safety bound against a misconfigured business calendar.
         for ($i = 0; $i < 3660; $i++) {
@@ -45,9 +46,9 @@ class TicketSlaService
                     $point = $dayStart;
                 }
                 if ($point->lessThan($dayEnd)) {
-                    $available = (int) $point->diffInMinutes($dayEnd);
+                    $available = $point->diffInSeconds($dayEnd);
                     if ($remaining <= $available) {
-                        return $point->addMinutes($remaining);
+                        return $point->addSeconds($remaining);
                     }
                     $remaining -= $available;
                 }

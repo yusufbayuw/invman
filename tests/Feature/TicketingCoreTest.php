@@ -18,6 +18,7 @@ use App\Models\TicketCategory;
 use App\Models\TicketEvent;
 use App\Models\User;
 use App\Services\LoanRequestService;
+use App\Services\TicketAttachmentSecurity;
 use App\Services\TicketService;
 use App\Services\TicketVisibility;
 use Database\Seeders\RoleSeeder;
@@ -312,6 +313,28 @@ class TicketingCoreTest extends TestCase
         $this->assertDatabaseHas('ticket_events', [
             'ticket_id' => $ticket->id, 'action' => 'attachment_downloaded', 'actor_id' => $reporter->id,
         ]);
+    }
+
+    public function test_rejected_comment_attachment_rolls_back_comment_and_audit_before_retry(): void
+    {
+        [$reporter, , , , $room] = $this->context();
+        $disk = Storage::fake('local');
+        $path = TicketAttachmentSecurity::uploadDirectory($reporter).'/catatan.pdf';
+        $disk->put($path, 'Invalid PDF content');
+        $ticket = app(TicketService::class)->openLegacy($reporter, $this->data($room));
+        $page = Livewire::actingAs($reporter)->test(ViewTicket::class, ['record' => $ticket->id]);
+
+        $data = ['body' => 'Bukti hasil pemeriksaan ruangan.', 'files' => [$path]];
+        $page->callAction('comment', $data)->assertHasErrors();
+        $this->assertDatabaseCount('ticket_comments', 0);
+        $this->assertDatabaseCount('ticket_attachments', 0);
+        $this->assertDatabaseCount('ticket_events', 1);
+
+        $disk->put($path, '%PDF-1.4 test');
+        $page->callAction('comment', $data)->assertHasNoErrors();
+        $comment = $ticket->comments()->sole();
+        $this->assertSame($comment->id, $ticket->attachments()->sole()->ticket_comment_id);
+        $this->assertDatabaseCount('ticket_events', 3);
     }
 
     public function test_attachment_validation_rejects_spoofed_content_and_unsafe_file_paths(): void

@@ -150,6 +150,49 @@ class VehicleCrewWorkflowTest extends TestCase
         $this->assertSame(ReservationStatus::Draft->value, $second->fresh()->status);
     }
 
+    public function test_bus_cannot_reuse_an_assistant_while_a_previous_return_is_pending(): void
+    {
+        [$requester, $manager, $vehicle, , $management, $unit] = $this->fixtures(true);
+        $otherBus = G008M017Vehicle::query()->create([
+            'name' => 'Bus Cadangan',
+            'g001_m001_unit_id' => $unit->id,
+            'g002_m003_item_management_id' => $management->id,
+            'default_driver_id' => $this->driver()->id,
+            'requires_assistant' => true,
+            'is_borrowable' => true,
+        ]);
+        $assistant = VehicleAssistant::query()->create(['name' => 'Kenek Pertama']);
+        $first = $this->requestVehicle($requester, $vehicle);
+        $loans = app(LoanRequestService::class);
+        $this->actingAs($manager);
+        $loans->processReservation('vehicle', $first->id, ReservationStatus::Approved, assignment: ['assistant_id' => $assistant->id]);
+        $loans->processReservation('vehicle', $first->id, ReservationStatus::CheckedOut);
+        $loans->completeManagedReturn('vehicle', $first->id, ['is_ok' => true]);
+        Carbon::setTestNow('2026-10-09 13:00:00');
+
+        $second = $loans->submit($requester, [
+            ...$this->requestData($otherBus),
+            'start_time' => '2026-10-09 14:00:00',
+            'end_time' => '2026-10-09 16:00:00',
+        ])->vehicle_reservation()->sole();
+
+        try {
+            $loans->processReservation('vehicle', $second->id, ReservationStatus::Approved, assignment: ['assistant_id' => $assistant->id]);
+            $this->fail('The same assistant was assigned while the previous trip had an unconfirmed return.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('assistant_id', $exception->errors());
+        }
+        $this->assertSame(ReservationStatus::Submitted->value, $second->fresh()->status);
+        $this->assertSame(0, $second->assignmentHistories()->count());
+
+        $this->actingAs($requester);
+        $loans->confirmReturn('vehicle', $first->id);
+        $this->actingAs($manager);
+        $loans->processReservation('vehicle', $second->id, ReservationStatus::Approved, assignment: ['assistant_id' => $assistant->id]);
+        $this->assertEquals($assistant->id, $second->fresh()->vehicle_assistant_id);
+        $this->assertSame(1, $second->assignmentHistories()->count());
+    }
+
     private function requestVehicle(User $user, G008M017Vehicle $vehicle): G005M019VehicleReservation
     {
         $this->actingAs($user);

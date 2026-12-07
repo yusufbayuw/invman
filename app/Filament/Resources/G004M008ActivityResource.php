@@ -469,14 +469,14 @@ class G004M008ActivityResource extends Resource
                     ->icon('heroicon-o-x-circle')
                     ->color('danger')
                     ->requiresConfirmation()
-                    ->modalDescription('Pengajuan dan seluruh kebutuhannya akan dibatalkan.')
+                    ->modalDescription('Kebutuhan yang belum diserahkan akan dibatalkan.')
                     ->visible(fn (G004M008Activity $record) => Auth::user()?->belongsToUnit($record->g001_m001_unit_id)
                         && $record->status === ReservationStatus::Submitted->value)
                     ->action(function (G004M008Activity $record): void {
                         app(LoanRequestService::class)->cancel($record);
                         Notification::make()
-                            ->title('Pengajuan dibatalkan')
-                            ->body('Seluruh kebutuhan dibatalkan dan pengelola aset telah diberi tahu.')
+                            ->title('Pembatalan dicatat')
+                            ->body('Kebutuhan yang belum diserahkan telah dibatalkan.')
                             ->warning()
                             ->icon('heroicon-o-no-symbol')
                             ->seconds(7)
@@ -503,7 +503,7 @@ class G004M008ActivityResource extends Resource
                             ->columnSpanFull(),
                         Forms\Components\FileUpload::make('photo')
                             ->label('Foto pengembalian')
-                            ->directory('loan-return-checklists')
+                            ->disk('local')->visibility('private')->directory('loan-return-checklists')
                             ->image()
                             ->maxSize(5120),
                     ])

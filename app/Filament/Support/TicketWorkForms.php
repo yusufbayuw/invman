@@ -2,10 +2,59 @@
 
 namespace App\Filament\Support;
 
+use App\Services\TicketAttachmentSecurity;
 use Filament\Forms;
 
 final class TicketWorkForms
 {
+    public const DECISIONS = [
+        'repair' => 'Diperbaiki',
+        'replace' => 'Rekomendasi penggantian',
+        'not_repairable' => 'Tidak dapat diperbaiki',
+        'defer' => 'Penanganan ditunda',
+    ];
+
+    public static function attachments(string $label): Forms\Components\FileUpload
+    {
+        return Forms\Components\FileUpload::make('files')->label($label)
+            ->multiple()->maxFiles(3)->maxSize(5120)
+            ->acceptedFileTypes(['image/jpeg', 'image/png', 'application/pdf'])
+            ->disk('local')->visibility('private')
+            ->directory(fn (): string => TicketAttachmentSecurity::uploadDirectory(auth()->user()))
+            // Persisted previews must go through the ticket attachment controller.
+            ->getUploadedFileUsing(static fn (): ?array => null);
+    }
+
+    public static function handlingPlan(): array
+    {
+        return [
+            Forms\Components\Select::make('decision')->label('Keputusan')->required()->live()
+                ->options(self::DECISIONS)
+                ->helperText('Tidak diperbaiki/diganti menempuh konfirmasi pelapor dan pengesahan administratif.'),
+            Forms\Components\Select::make('execution_mode')->label('Pelaksana perbaikan')
+                ->options([
+                    'internal' => 'Teknisi internal',
+                    'external' => 'Servis pihak ketiga',
+                    'hybrid' => 'Gabungan internal dan pihak ketiga',
+                ])->live()
+                ->visible(fn (Forms\Get $get): bool => $get('decision') === 'repair')
+                ->required(fn (Forms\Get $get): bool => $get('decision') === 'repair'),
+            Forms\Components\TextInput::make('vendor_name')->label('Nama penyedia servis')->maxLength(200)
+                ->visible(fn (Forms\Get $get): bool => $get('decision') === 'repair'
+                    && in_array($get('execution_mode'), ['external', 'hybrid'], true))
+                ->required(fn (Forms\Get $get): bool => $get('decision') === 'repair'
+                    && in_array($get('execution_mode'), ['external', 'hybrid'], true)),
+            Forms\Components\Textarea::make('vendor_scope')->label('Lingkup pekerjaan vendor')
+                ->minLength(10)->maxLength(5000)
+                ->visible(fn (Forms\Get $get): bool => $get('decision') === 'repair'
+                    && in_array($get('execution_mode'), ['external', 'hybrid'], true))
+                ->required(fn (Forms\Get $get): bool => $get('decision') === 'repair'
+                    && in_array($get('execution_mode'), ['external', 'hybrid'], true)),
+            Forms\Components\Textarea::make('reason')->label('Diagnosis dan alasan keputusan')
+                ->required()->minLength(10)->maxLength(2000),
+        ];
+    }
+
     /** Reused by the technician workspace and the existing ticket detail action. */
     public static function finish(): array
     {

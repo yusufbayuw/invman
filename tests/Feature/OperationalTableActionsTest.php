@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\ReservationStatus;
 use App\Filament\Pages\PeminjamanSaya;
 use App\Filament\Resources\G005M009ItemReservationResource\Pages\ListG005M009ItemReservations;
+use App\Filament\Resources\TicketResource;
 use App\Filament\Resources\TicketResource\Pages\ListTickets;
 use App\Models\G001M001Unit;
 use App\Models\G002M007Item;
@@ -200,13 +201,17 @@ class OperationalTableActionsTest extends TestCase
         $final = $ticket->workOrderApprovals()->where('step_key', 'manager_final')->firstOrFail();
 
         Filament::setCurrentPanel(Filament::getPanel('admin'));
+        $approvalUrl = TicketResource::getUrl(parameters: ['activeTab' => 'my_approvals']);
         $this->actingAs($manager);
+        $this->get('/admin')->assertOk()->assertDontSee('Persetujuan Saya');
         Livewire::test(ListTickets::class)
             ->set('activeTab', 'my_approvals')
             ->assertCanNotSeeTableRecords([$ticket])
             ->assertTableActionHidden('work_order_decision', $ticket);
 
         $this->actingAs($firstApprover);
+        $this->get('/admin')->assertOk()->assertSee('Persetujuan Saya')->assertSeeHtml('href="'.e($approvalUrl).'"');
+        $this->get($approvalUrl)->assertOk()->assertSee($ticket->number);
         Livewire::test(ListTickets::class)
             ->set('activeTab', 'my_approvals')
             ->assertCanSeeTableRecords([$ticket])
@@ -221,11 +226,13 @@ class OperationalTableActionsTest extends TestCase
         // An active title is necessary even after the approval snapshot was taken.
         $managerAssignment->update(['is_active' => false]);
         $this->actingAs($manager);
+        $this->get('/admin')->assertOk()->assertDontSee('Persetujuan Saya');
         Livewire::test(ListTickets::class)
             ->set('activeTab', 'my_approvals')
             ->assertCanNotSeeTableRecords([$ticket]);
         $managerAssignment->update(['is_active' => true]);
 
+        $this->get('/admin')->assertOk()->assertSee('Persetujuan Saya');
         Livewire::test(ListTickets::class)
             ->set('activeTab', 'my_approvals')
             ->assertCanSeeTableRecords([$ticket])
@@ -260,12 +267,14 @@ class OperationalTableActionsTest extends TestCase
 
         // Resolved without requester verification is still not actionable.
         $this->actingAs($manager);
+        $this->get('/admin')->assertOk()->assertDontSee('Persetujuan Saya')->assertSee('Menunggu verifikasi');
         Livewire::test(ListTickets::class)
             ->set('activeTab', 'my_approvals')
             ->assertCanNotSeeTableRecords([$ticket]);
 
         $maintenance->verify($ticket, $reporter, true, 'Hasil pekerjaan sudah diperiksa.');
         $ticket->refresh();
+        $this->get('/admin')->assertOk()->assertSee('Persetujuan Saya')->assertSee('Sudah diverifikasi');
         Livewire::test(ListTickets::class)
             ->set('activeTab', 'my_approvals')
             ->assertCanSeeTableRecords([$ticket])

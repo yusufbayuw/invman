@@ -23,7 +23,7 @@
                                 'min-h-28 bg-primary-600 text-white ring-primary-600 hover:bg-primary-500' => $link['featured'],
                                 'bg-white text-gray-950 ring-gray-950/10 hover:bg-gray-50 dark:bg-gray-900 dark:text-white dark:ring-white/10' => ! $link['featured'],
                             ])>
-                                <x-filament::icon :icon="$link['icon']" class="mt-0.5 h-6 w-6 shrink-0" />
+                                <x-filament::icon :icon="$link['icon']" class="mt-0.5 h-6 w-6 shrink-0" aria-hidden="true" />
                                 <span class="min-w-0">
                                     <span class="block text-base font-semibold">{{ $link['label'] }}</span>
                                     <span @class(['mt-1 block text-sm leading-5', 'text-primary-100' => $link['featured'], 'text-gray-500 dark:text-gray-400' => ! $link['featured']])>{{ $link['description'] }}</span>

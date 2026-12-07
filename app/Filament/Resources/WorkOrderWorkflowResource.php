@@ -52,6 +52,17 @@ class WorkOrderWorkflowResource extends Resource
             Forms\Components\Select::make('dispatch_job_title_id')->label('Jabatan teknisi lintas unit untuk laporan tanpa aset')
                 ->relationship('dispatchTitle', 'name', fn ($query) => $query->where('is_active', true))->searchable()->preload()
                 ->helperText('Khusus laporan tanpa aset: mengizinkan teknisi lintas unit bila masih anggota tim aktif dan mempunyai jabatan yang sesuai. Kosong = batas unit existing.')->live(),
+            Forms\Components\Toggle::make('material_procurement_v4')->label('Aktifkan pengadaan material V4')
+                ->default(false)->live()
+                ->helperText('Berlaku pada tiket baru setelah publikasi manual. Atur tahap awal supervisor lalu manajer dengan jabatan yang sama seperti pengadaan.'),
+            Forms\Components\Select::make('purchase_supervisor_title_id')->label('Jabatan supervisor pengadaan')
+                ->relationship('purchaseSupervisorTitle', 'name', fn ($query) => $query->where('is_active', true))->searchable()
+                ->visible(fn (Forms\Get $get): bool => (bool) $get('material_procurement_v4'))
+                ->required(fn (Forms\Get $get): bool => (bool) $get('material_procurement_v4')),
+            Forms\Components\Select::make('purchase_manager_title_id')->label('Jabatan manajer pengadaan')
+                ->relationship('purchaseManagerTitle', 'name', fn ($query) => $query->where('is_active', true))->searchable()
+                ->visible(fn (Forms\Get $get): bool => (bool) $get('material_procurement_v4'))
+                ->required(fn (Forms\Get $get): bool => (bool) $get('material_procurement_v4')),
             Forms\Components\Placeholder::make('workflow_authority_impact')
                 ->label('Dampak pembagian kewenangan')
                 ->content(fn (Forms\Get $get): string =>

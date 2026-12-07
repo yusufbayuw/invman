@@ -135,6 +135,162 @@ class LoanBookingLifecycleTest extends TestCase
         $this->assertSame(3, app(LoanAvailabilityService::class)->availableItemQuantity($item->id, '2026-09-01 10:00', '2026-09-01 11:00'));
     }
 
+    public function test_checkout_keeps_pending_siblings_held_until_the_original_deadline(): void
+    {
+        [$user, $item, $room, $vehicle] = $this->fixtures();
+        $activity = $this->submit($user, $item, $room, $vehicle);
+        $service = app(LoanRequestService::class);
+        $roomReservation = $activity->room_reservation()->sole();
+        $service->processReservation('room', $roomReservation->id, ReservationStatus::Approved);
+        $service->processReservation('room', $roomReservation->id, ReservationStatus::CheckedOut);
+
+        $this->assertSame(ReservationStatus::CheckedOut->value, $activity->fresh()->status);
+        $availability = app(LoanAvailabilityService::class);
+        $this->assertSame(3, $availability->availableItemQuantity($item->id, $activity->start_time, $activity->end_time));
+        $this->assertFalse($availability->vehicleIsAvailable($vehicle->id, $activity->start_time, $activity->end_time));
+
+        Carbon::setTestNow($activity->hold_expires_at);
+
+        $this->assertSame(5, $availability->availableItemQuantity($item->id, $activity->start_time, $activity->end_time));
+        $this->assertSame(1, $service->expireStaleHolds());
+        $this->assertSame(0, $service->expireStaleHolds());
+        $this->assertSame(ReservationStatus::Expired->value, $activity->item_reservation()->sole()->status);
+        $this->assertSame(ReservationStatus::Expired->value, $activity->vehicle_reservation()->sole()->status);
+        $this->assertSame(ReservationStatus::CheckedOut->value, $roomReservation->fresh()->status);
+        $this->assertSame(ReservationStatus::CheckedOut->value, $activity->fresh()->status);
+    }
+
+    public function test_submitted_hold_cannot_approve_assets_that_became_unborrowable(): void
+    {
+        [$user, $item, $room, $vehicle] = $this->fixtures();
+        $activity = $this->submit($user, $item, $room, $vehicle);
+        $service = app(LoanRequestService::class);
+
+        foreach (['item' => $item, 'room' => $room, 'vehicle' => $vehicle] as $type => $asset) {
+            $asset->update(['is_borrowable' => false]);
+            $reservation = $activity->{$type.'_reservation'}()->sole();
+            try {
+                $service->processReservation($type, $reservation->id, ReservationStatus::Approved);
+                $this->fail("An unavailable {$type} was approved.");
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey('status', $exception->errors());
+            }
+            $this->assertSame(ReservationStatus::Submitted->value, $reservation->fresh()->status);
+            $this->assertNull($reservation->fresh()->decision_at);
+        }
+    }
+
+    public function test_cancellation_cannot_use_a_stale_submitted_status_after_checkout(): void
+    {
+        [$user, $item, $room, $vehicle] = $this->fixtures();
+        $activity = $this->submit($user, $item, $room, $vehicle);
+        $roomReservation = $activity->room_reservation()->sole();
+        $service = app(LoanRequestService::class);
+        $service->processReservation('room', $roomReservation->id, ReservationStatus::Approved);
+        $service->processReservation('room', $roomReservation->id, ReservationStatus::CheckedOut);
+
+        try {
+            $service->cancel($activity);
+            $this->fail('A stale request cancelled an active loan.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('status', $exception->errors());
+        }
+
+        $this->assertSame(ReservationStatus::CheckedOut->value, $roomReservation->fresh()->status);
+        $this->assertSame(ReservationStatus::Submitted->value, $activity->item_reservation()->sole()->status);
+    }
+
+    public function test_rejected_activity_return_does_not_write_a_checklist(): void
+    {
+        [$user, $item, $room, $vehicle] = $this->fixtures();
+        $activity = $this->submit($user, $item, $room, $vehicle);
+
+        try {
+            app(LoanRequestService::class)->requestReturn($activity, ['is_ok' => true, 'notes' => 'Belum ada aset dipakai.']);
+            $this->fail('Return without any checked-out asset was accepted.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('status', $exception->errors());
+        }
+
+        $this->assertNull($activity->return_checklist()->first());
+    }
+
+    public function test_mixed_request_rejects_duplicate_ids_with_different_representations(): void
+    {
+        [$user, , $room] = $this->fixtures();
+        try {
+            app(LoanRequestService::class)->submit($user, [
+                'name' => 'Duplikat ruang',
+                'description' => 'Kebutuhan yang sama harus menjadi satu baris.',
+                'start_time' => now()->addHour(),
+                'end_time' => now()->addHours(2),
+                'needs' => [
+                    ['type' => 'room', 'room_id' => $room->id],
+                    ['type' => 'room', 'room_id' => '0'.$room->id],
+                ],
+            ]);
+            $this->fail('The same room was accepted twice.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('data.needs.1.room_id', $exception->errors());
+        }
+
+        $this->assertFalse($room->room_reservation()->exists());
+    }
+
+    public function test_cancelling_pending_siblings_keeps_the_return_in_progress(): void
+    {
+        [$user, $item, $room, $vehicle] = $this->fixtures();
+        $activity = $this->submit($user, $item, $room, $vehicle);
+        $roomReservation = $activity->room_reservation()->sole();
+        $loans = app(LoanRequestService::class);
+        $loans->processReservation('room', $roomReservation->id, ReservationStatus::Approved);
+        $loans->processReservation('room', $roomReservation->id, ReservationStatus::CheckedOut);
+        $loans->requestReservationReturn('room', $roomReservation->id, ['is_ok' => true]);
+
+        $loans->cancel($activity->fresh());
+
+        $this->assertSame(ReservationStatus::ReturnRequested->value, $activity->fresh()->status);
+        $this->assertSame(ReservationStatus::ReturnRequested->value, $roomReservation->fresh()->status);
+        $this->assertSame($user->id, $roomReservation->fresh()->returnReceipt->borrower_confirmed_by);
+        $this->assertSame(ReservationStatus::Cancelled->value, $activity->item_reservation()->sole()->status);
+        $this->assertSame(ReservationStatus::Cancelled->value, $activity->vehicle_reservation()->sole()->status);
+    }
+
+    public function test_bulk_handover_counts_stock_outside_the_scheduled_window(): void
+    {
+        [$user, $item] = $this->fixtures();
+        $bulk = G002M007Item::query()->create([
+            'g001_m001_unit_id' => $user->g001_m001_unit_id,
+            'g002_m003_item_management_id' => $item->g002_m003_item_management_id,
+            'name' => 'Kursi tanpa kode satuan',
+            'tracking_mode' => 'bulk',
+            'quantity' => 5,
+            'is_borrowable' => true,
+        ]);
+        $loans = app(LoanRequestService::class);
+        $data = [
+            'name' => 'Kegiatan bergiliran',
+            'description' => 'Jadwal tidak tumpang tindih, stok fisik tetap terbatas.',
+            'needs' => [['type' => 'item', 'item_id' => $bulk->id, 'quantity' => 3]],
+        ];
+        $first = $loans->submit($user, [...$data, 'start_time' => now()->addHour(), 'end_time' => now()->addHours(2)])
+            ->item_reservation()->sole();
+        $second = $loans->submit($user, [...$data, 'start_time' => now()->addHours(2), 'end_time' => now()->addHours(3)])
+            ->item_reservation()->sole();
+        $loans->processReservation('item', $first->id, ReservationStatus::Approved);
+        $loans->processReservation('item', $second->id, ReservationStatus::Approved);
+        $loans->processReservation('item', $first->id, ReservationStatus::CheckedOut);
+
+        try {
+            $loans->processReservation('item', $second->id, ReservationStatus::CheckedOut);
+            $this->fail('The second handover exceeded the bulk stock in physical custody.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('status', $exception->errors());
+        }
+        $this->assertSame(ReservationStatus::Approved->value, $second->fresh()->status);
+        $this->assertNull($second->fresh()->outboundReceipt);
+    }
+
     public function test_decision_is_rejected_after_the_hold_deadline(): void
     {
         [$user, $item, $room, $vehicle] = $this->fixtures();

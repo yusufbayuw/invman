@@ -17,6 +17,8 @@ use App\Models\User;
 use App\Services\LoanCheckoutService;
 use App\Services\LoanRequestService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
@@ -118,6 +120,93 @@ class OutboundHandoverV2Test extends TestCase
 
         $this->expectException(ValidationException::class);
         $service->confirm('room', $reservation->id);
+    }
+
+    public function test_checkout_waits_for_the_previous_room_return_even_for_separate_bookings(): void
+    {
+        [$manager, $borrower, , $first] = $this->room();
+        $loans = app(LoanRequestService::class);
+        $checkout = app(LoanCheckoutService::class);
+        $second = $loans->submit($borrower, [
+            'name' => 'Sesi berikutnya',
+            'description' => 'Reservasi setelah jadwal selesai sebelumnya.',
+            'start_time' => now()->addHours(4),
+            'end_time' => now()->addHours(6),
+            'needs' => [['type' => 'room', 'room_id' => $first->g003_m006_room_id]],
+        ])->room_reservation()->sole();
+
+        $this->actingAs($manager);
+        $loans->processReservation('room', $second->id, ReservationStatus::Approved);
+        $checkout->begin('room', $first->id, ['is_ok' => true]);
+        $secondReceipt = $checkout->begin('room', $second->id, ['is_ok' => true]);
+        $this->actingAs($borrower);
+        $checkout->confirm('room', $first->id);
+        $loans->requestReservationReturn('room', $first->id, ['is_ok' => true]);
+
+        try {
+            $checkout->confirm('room', $second->id);
+            $this->fail('The room was handed over while awaiting confirmation of its previous return.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('status', $exception->errors());
+        }
+
+        $this->assertSame(ReservationStatus::Approved->value, $second->fresh()->status);
+        $this->assertNull($secondReceipt->fresh()->completed_at);
+        $this->assertNull($secondReceipt->fresh()->borrower_confirmed_at);
+
+        $this->actingAs($manager);
+        $loans->confirmReturn('room', $first->id);
+        $this->actingAs($borrower);
+        $checkout->confirm('room', $second->id);
+        $this->assertSame(ReservationStatus::CheckedOut->value, $second->fresh()->status);
+    }
+
+    public function test_handover_uploads_stay_private_and_render_in_the_scoped_pdf(): void
+    {
+        [$manager, $borrower, $outsider, $reservation] = $this->room();
+        Storage::fake('local');
+        Storage::fake('public');
+        config()->set('filament.default_filesystem_disk', 'public');
+
+        Livewire::withQueryParams(['type' => 'room', 'reservation' => $reservation->id])
+            ->actingAs($manager)
+            ->test(PeminjamanSerahTerima::class)
+            ->fillForm([
+                'is_ok' => true,
+                'proof_path' => UploadedFile::fake()->image('condition.png', 10, 10),
+            ])
+            ->call('submitCheckout')
+            ->assertHasNoFormErrors();
+
+        $this->actingAs($borrower);
+        app(LoanCheckoutService::class)->confirm('room', $reservation->id);
+        Livewire::withQueryParams(['type' => 'room', 'reservation' => $reservation->id])
+            ->actingAs($borrower)
+            ->test(PeminjamanSerahTerima::class)
+            ->fillForm([
+                'is_ok' => true,
+                'proof_path' => UploadedFile::fake()->image('return-condition.png', 10, 10),
+            ])
+            ->call('submitReturn')
+            ->assertHasNoFormErrors();
+
+        $this->actingAs($manager);
+        app(LoanRequestService::class)->confirmReturn('room', $reservation->id);
+        $reservation->refresh();
+        $this->assertSame(ReservationStatus::Returned->value, $reservation->status);
+        $checkoutProof = $reservation->outboundReceipt->proof_path;
+        $returnProof = $reservation->returnReceipt->proof_path;
+        $this->assertStringStartsWith('loan-checkout-receipts/', $checkoutProof);
+        $this->assertStringStartsWith('loan-return-receipts/', $returnProof);
+        Storage::disk('local')->assertExists([$checkoutProof, $returnProof]);
+        Storage::disk('public')->assertMissing([$checkoutProof, $returnProof]);
+        $data = app(\App\Services\LoanHandoverDocumentService::class)->document('room', $reservation->fresh());
+        $this->assertStringStartsWith('data:image/png;base64,', $data['checkout']['proofImage']);
+        $this->assertStringStartsWith('data:image/png;base64,', $data['returnEvidence']['proofImage']);
+
+        $url = route('loans.handover.pdf', ['type' => 'room', 'reservation' => $reservation->id, 'preview' => 1]);
+        $this->actingAs($outsider)->get($url)->assertNotFound();
+        $this->actingAs($borrower)->get($url)->assertOk()->assertHeader('Content-Type', 'application/pdf');
     }
 
     public function test_fallback_requires_reason_and_records_single_party_exception(): void
@@ -237,6 +326,9 @@ class OutboundHandoverV2Test extends TestCase
                 'is_available' => true, 'is_borrowable' => true,
             ]);
         }
+        $reservation->item_reservation_detail()->create([
+            'g002_m015_item_instance_id' => G002M015ItemInstance::query()->where('code', 'MIC-02')->sole()->id,
+        ]);
 
         $service = app(LoanCheckoutService::class);
         $this->actingAs($manager);

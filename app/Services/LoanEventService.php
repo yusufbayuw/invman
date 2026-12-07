@@ -17,9 +17,9 @@ class LoanEventService
     }
 
     /** @return array<string, string> */
-    public function options(User $user): array
+    public function options(?User $user): array
     {
-        if (! $user->g001_m001_unit_id || ! ($user->isFacility() || $user->isSarpras())) {
+        if (! $user?->g001_m001_unit_id || ! ($user->isFacility() || $user->isSarpras())) {
             return [];
         }
 

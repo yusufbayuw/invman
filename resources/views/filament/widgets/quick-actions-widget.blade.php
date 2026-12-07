@@ -1,4 +1,8 @@
 <x-filament-widgets::widget>
+    @php
+        $canViewSummary = \App\Filament\Pages\RingkasanPeminjaman::canAccess();
+    @endphp
+
     <x-filament::section>
         <x-slot name="heading">
             Perlu Tindakan Anda
@@ -16,9 +20,15 @@
                 @if ($acceptanceCount > 0)
                     <x-filament::badge color="warning">{{ $acceptanceCount }} reservasi menunggu penerimaan</x-filament::badge>
                 @endif
-                <x-filament::link :href="\App\Filament\Pages\RingkasanPeminjaman::getUrl()" icon="heroicon-m-arrow-top-right-on-square">
-                    Lihat pemantauan aset
-                </x-filament::link>
+                @if ($canViewSummary)
+                    <x-filament::link :href="\App\Filament\Pages\RingkasanPeminjaman::getUrl()" icon="heroicon-m-arrow-top-right-on-square">
+                        Lihat pemantauan aset
+                    </x-filament::link>
+                @elseif (\App\Filament\Pages\PeminjamanSaya::canAccess())
+                    <x-filament::link :href="\App\Filament\Pages\PeminjamanSaya::getUrl()" icon="heroicon-m-arrow-top-right-on-square">
+                        Buka daftar peminjaman
+                    </x-filament::link>
+                @endif
             </div>
 
             @foreach ($acceptances as $receipt)
@@ -34,16 +44,18 @@
             @endforeach
 
             @if ($acceptances->count() >= 12)
-                <p class="text-sm text-gray-500 dark:text-gray-400">Menampilkan hingga 12 penerimaan. Buka pemantauan aset untuk memeriksa seluruh status.</p>
+                <p class="text-sm text-gray-500 dark:text-gray-400">
+                    Menampilkan hingga 12 penerimaan.
+                    @if ($canViewSummary)
+                        Buka pemantauan aset untuk memeriksa seluruh status.
+                    @endif
+                </p>
             @endif
 
             @if ($queue->isEmpty() && $acceptances->isEmpty())
                 <div class="flex flex-col items-center justify-center gap-2 px-6 py-10 text-center">
                     <x-filament::icon icon="heroicon-o-check-circle" class="h-10 w-10 text-success-500" />
                     <p class="text-sm font-medium text-gray-950 dark:text-white">Tidak ada tindakan yang menunggu</p>
-                    <p class="max-w-lg text-sm text-gray-500 dark:text-gray-400">
-                        Status dan jadwal peminjaman tetap tersedia pada pemantauan aset.
-                    </p>
                 </div>
             @elseif ($queue->isNotEmpty())
                 <div class="hidden overflow-x-auto rounded-xl border border-gray-200 xl:block dark:border-white/10">

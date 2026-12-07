@@ -18,6 +18,7 @@ use App\Models\LoanReservationCorrection;
 use App\Models\LoanReservationStatusHistory;
 use App\Models\User;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -285,59 +286,56 @@ class LoanRequestService
     {
         $user = auth()->user();
 
-        if (! $user?->belongsToUnit($activity->g001_m001_unit_id)) {
-            throw ValidationException::withMessages([
-                'status' => 'Hanya pemohon dari unit terkait yang dapat membatalkan pengajuan.',
-            ]);
-        }
+        DB::transaction(function () use ($activity, $user): void {
+            $locked = G004M008Activity::query()->lockForUpdate()->findOrFail($activity->getKey());
+            if (! $user?->belongsToUnit($locked->g001_m001_unit_id)) {
+                throw ValidationException::withMessages([
+                    'status' => 'Hanya pemohon dari unit terkait yang dapat membatalkan pengajuan.',
+                ]);
+            }
+            if ($locked->status !== ReservationStatus::Submitted->value) {
+                throw ValidationException::withMessages([
+                    'status' => 'Pengajuan hanya dapat dibatalkan selama masih menunggu persetujuan.',
+                ]);
+            }
+            app(ModuleManager::class)->assertActivityEnabled($locked);
 
-        if ($activity->status !== ReservationStatus::Submitted->value) {
-            throw ValidationException::withMessages([
-                'status' => 'Pengajuan hanya dapat dibatalkan selama masih menunggu persetujuan.',
-            ]);
-        }
-
-        $previousStatus = ReservationStatus::tryFrom($activity->status) ?? ReservationStatus::Submitted;
-
-        DB::transaction(function () use ($activity, $user) {
-            app(ModuleManager::class)->assertActivityEnabled($activity);
-            $activity->update([
-                'status' => ReservationStatus::Cancelled->value,
+            $this->transitionReservations($locked, [
+                ReservationStatus::Draft,
+                ReservationStatus::Submitted,
+                ReservationStatus::Approved,
+                ReservationStatus::PartiallyApproved,
+            ], ReservationStatus::Cancelled, $user);
+            $this->syncStatus($locked, notify: false);
+            $locked->update([
+                'status' => $locked->status === ReservationStatus::Submitted->value
+                    ? ReservationStatus::Cancelled->value
+                    : $locked->status,
                 'cancelled_at' => now(),
             ]);
-            $this->transitionReservations($activity, ReservationStatus::cases(), ReservationStatus::Cancelled, $user);
-        });
+        }, 3);
 
-        $this->notifications->statusChanged($activity->fresh(), $previousStatus, ReservationStatus::Cancelled);
+        $fresh = $activity->fresh();
+        $status = ReservationStatus::from($fresh->status);
+        $this->notifications->statusChanged($fresh, ReservationStatus::Submitted, $status);
     }
 
     public function requestReturn(G004M008Activity $activity, ?array $checklistData = null): void
     {
         $user = auth()->user();
 
-        if (! $user?->belongsToUnit($activity->g001_m001_unit_id)) {
-            throw ValidationException::withMessages(['status' => 'Hanya unit pemohon yang dapat mengajukan pengembalian.']);
-        }
-
-        if ($checklistData === null) {
-            throw ValidationException::withMessages([
-                'checklist' => 'Checklist kondisi aset wajib diisi sebelum mengajukan pengembalian.',
-            ]);
-        }
-
-        $this->validateChecklistCondition($checklistData);
-
-        $changed = DB::transaction(function () use ($activity, $checklistData, $user): int {
+        DB::transaction(function () use ($activity, $checklistData, $user): void {
+            $activity = G004M008Activity::query()->lockForUpdate()->findOrFail($activity->getKey());
+            if (! $user?->belongsToUnit($activity->g001_m001_unit_id)) {
+                throw ValidationException::withMessages(['status' => 'Hanya unit pemohon yang dapat mengajukan pengembalian.']);
+            }
+            if ($checklistData === null) {
+                throw ValidationException::withMessages([
+                    'checklist' => 'Checklist kondisi aset wajib diisi sebelum mengajukan pengembalian.',
+                ]);
+            }
+            $this->validateChecklistCondition($checklistData);
             app(ModuleManager::class)->assertActivityEnabled($activity);
-            LoanRequestChecklist::query()->updateOrCreate(
-                ['g004_m008_activity_id' => $activity->id, 'stage' => 'return'],
-                [
-                    'user_id' => $user->id,
-                    'is_ok' => (bool) ($checklistData['is_ok'] ?? false),
-                    'notes' => $checklistData['notes'] ?? null,
-                    'photo' => $checklistData['photo'] ?? null,
-                ],
-            );
 
             $changed = 0;
             foreach ([
@@ -351,12 +349,20 @@ class LoanRequestService
                 }
             }
 
-            return $changed;
-        }, 3);
+            if ($changed === 0) {
+                throw ValidationException::withMessages(['status' => 'Tidak ada kebutuhan yang sedang dipakai untuk diajukan pengembaliannya.']);
+            }
 
-        if ($changed < 1) {
-            throw ValidationException::withMessages(['status' => 'Tidak ada kebutuhan yang sedang dipakai untuk diajukan pengembaliannya.']);
-        }
+            LoanRequestChecklist::query()->updateOrCreate(
+                ['g004_m008_activity_id' => $activity->id, 'stage' => 'return'],
+                [
+                    'user_id' => $user->id,
+                    'is_ok' => (bool) ($checklistData['is_ok'] ?? false),
+                    'notes' => $checklistData['notes'] ?? null,
+                    'photo' => $checklistData['photo'] ?? null,
+                ],
+            );
+        }, 3);
     }
 
     /**
@@ -370,10 +376,7 @@ class LoanRequestService
         $modelClass = $this->reservationModelClass($type);
         $activity = DB::transaction(function () use ($checklistData, $modelClass, $reservationId, $type): G004M008Activity {
             app(ModuleManager::class)->assertLoanType($type);
-            $reservation = $modelClass::query()
-                ->with('activity')
-                ->lockForUpdate()
-                ->findOrFail($reservationId);
+            $reservation = $this->lockReservationForReturn($modelClass, $reservationId);
 
             if (! auth()->user()?->managesReservation($reservation)) {
                 throw ValidationException::withMessages([
@@ -418,7 +421,7 @@ class LoanRequestService
         $modelClass = $this->reservationModelClass($type);
         $activity = DB::transaction(function () use ($checklistData, $modelClass, $reservationId, $type): G004M008Activity {
             app(ModuleManager::class)->assertLoanType($type);
-            $reservation = $modelClass::query()->with('activity')->lockForUpdate()->findOrFail($reservationId);
+            $reservation = $this->lockReservationForReturn($modelClass, $reservationId);
             $user = auth()->user();
 
             if (! $user?->belongsToUnit($reservation->activity?->g001_m001_unit_id)) {
@@ -462,9 +465,8 @@ class LoanRequestService
         $modelClass = $this->reservationModelClass($type);
         DB::transaction(function () use ($audit, $modelClass, $reservationId, $type, $actor, $reason): void {
             app(ModuleManager::class)->assertLoanType($type);
-            $record = $modelClass::query()->with(['activity', 'returnReceipt'])
-                ->lockForUpdate()->findOrFail($reservationId);
-            $receipt = $record->returnReceipt;
+            $record = $this->lockReservationForReturn($modelClass, $reservationId);
+            $receipt = $record->returnReceipt()->lockForUpdate()->first();
             if ($record->status !== ReservationStatus::ReturnRequested->value || ! $receipt
                 || ! $record->returnChecklists()->exists()) {
                 throw ValidationException::withMessages([
@@ -498,8 +500,8 @@ class LoanRequestService
 
         DB::transaction(function () use ($modelClass, $reservationId, $type): void {
             app(ModuleManager::class)->assertLoanType($type);
-            $reservation = $modelClass::query()->with(['activity', 'returnReceipt'])->lockForUpdate()->findOrFail($reservationId);
-            $receipt = $reservation->returnReceipt;
+            $reservation = $this->lockReservationForReturn($modelClass, $reservationId);
+            $receipt = $reservation->returnReceipt()->lockForUpdate()->first();
             $user = auth()->user();
 
             if ($reservation->status !== ReservationStatus::ReturnRequested->value || ! $receipt) {
@@ -648,13 +650,11 @@ class LoanRequestService
 
         $name = DB::transaction(function () use ($activityId, $assignment, $modelClass, $rejectionReason, $reservationId, $status, $type): string {
             app(ModuleManager::class)->assertLoanType($type);
-            if ($activityId) {
-                G004M008Activity::query()->lockForUpdate()->findOrFail($activityId);
-            }
+            $activity = $activityId ? G004M008Activity::query()->lockForUpdate()->findOrFail($activityId) : null;
 
-            // Serialize approval with concurrent submissions and other approvals.
-            // Always lock the physical asset before its reservation row.
-            if ($status === ReservationStatus::Approved) {
+            $asset = null;
+            if (in_array($status, [ReservationStatus::Approved, ReservationStatus::CheckedOut], true)) {
+                // Serialize decisions and handovers using the same physical asset.
                 $assetKey = match ($type) {
                     'item' => 'g002_m007_item_id',
                     'room' => 'g003_m006_room_id',
@@ -667,16 +667,24 @@ class LoanRequestService
                 };
                 $assetId = $modelClass::query()->whereKey($reservationId)->value($assetKey);
                 if ($assetId) {
-                    $assetClass::query()->whereKey($assetId)->lockForUpdate()->firstOrFail();
+                    $asset = $assetClass::query()->whereKey($assetId)->lockForUpdate()->firstOrFail();
                 }
             }
 
             $reservation = $modelClass::query()->lockForUpdate()->findOrFail($reservationId);
 
-            if ($activityId && $reservation->g004_m008_activity_id !== $activityId) {
+            if ($reservation->g004_m008_activity_id !== $activityId) {
                 throw ValidationException::withMessages([
                     'status' => 'Data pengajuan berubah saat diproses. Muat ulang halaman dan coba kembali.',
                 ]);
+            }
+            $reservation->setRelation('activity', $activity);
+
+            if (isset($assetKey)) {
+                if (! $asset || (int) $reservation->{$assetKey} !== (int) $asset->getKey()) {
+                    throw ValidationException::withMessages(['status' => 'Aset reservasi berubah atau tidak tersedia.']);
+                }
+                $reservation->setRelation($type, $asset);
             }
 
             $borrowerCompletingCheckout = $status === ReservationStatus::CheckedOut
@@ -728,9 +736,11 @@ class LoanRequestService
                 }
             }
 
-            if ($status === ReservationStatus::Approved
-                && $reservation->activity?->hold_strategy === LoanSettings::HOLD_ON_APPROVAL) {
+            if ($status === ReservationStatus::Approved) {
+                $this->assertDecisionAllowed($reservation);
                 $this->assertApprovalAvailability($reservation);
+            } elseif ($status === ReservationStatus::CheckedOut) {
+                $this->assertPhysicalHandoverAvailability($type, $asset, $reservation);
             }
 
             if ($reservation instanceof G005M019VehicleReservation
@@ -889,9 +899,17 @@ class LoanRequestService
         $expired = 0;
 
         G004M008Activity::query()
-            ->where('status', ReservationStatus::Submitted->value)
+            ->whereIn('status', G004M008Activity::PENDING_HOLD_STATUSES)
             ->whereNotNull('hold_expires_at')
             ->where('hold_expires_at', '<=', now())
+            ->where(function (Builder $query): void {
+                foreach (['item_reservation', 'room_reservation', 'vehicle_reservation'] as $relation) {
+                    $query->orWhereHas($relation, fn (Builder $needs) => $needs->whereIn('status', [
+                        ReservationStatus::Draft->value,
+                        ReservationStatus::Submitted->value,
+                    ]));
+                }
+            })
             ->orderBy('id')
             ->chunkById(100, function ($activities) use (&$expired): void {
                 foreach ($activities as $activity) {
@@ -1008,7 +1026,7 @@ class LoanRequestService
 
             if (! $locked
                 || ! app(ModuleManager::class)->activityEnabled($locked, app(ModuleManager::class)->lockNewOperations())
-                || $locked->status !== ReservationStatus::Submitted->value
+                || ! in_array($locked->status, G004M008Activity::PENDING_HOLD_STATUSES, true)
                 || ! $locked->hold_expires_at
                 || $locked->hold_expires_at->isFuture()) {
                 return false;
@@ -1230,7 +1248,7 @@ class LoanRequestService
         $changed = 0;
 
         foreach (['item_reservation', 'room_reservation', 'vehicle_reservation'] as $relation) {
-            foreach ($activity->{$relation}()->whereIn('status', $fromValues)->get() as $reservation) {
+            foreach ($activity->{$relation}()->whereIn('status', $fromValues)->lockForUpdate()->get() as $reservation) {
                 $previous = $reservation->status;
                 $reservation->forceFill([
                     'status' => $to->value,
@@ -1337,7 +1355,7 @@ class LoanRequestService
                 continue;
             }
 
-            $key = "{$type}:{$id}";
+            $key = $type.':'.(int) $id;
 
             if (isset($selected[$key])) {
                 throw ValidationException::withMessages([
@@ -1390,18 +1408,44 @@ class LoanRequestService
             throw ValidationException::withMessages(['status' => 'Jadwal reservasi tidak valid untuk persetujuan.']);
         }
 
+        $id = $reservation->getKey();
         if ($reservation instanceof G005M009ItemReservation) {
-            if ($this->availability->availableItemQuantity($reservation->g002_m007_item_id, $start, $end, locking: true) < $reservation->quantity) {
+            if ($this->availability->availableItemQuantity($reservation->g002_m007_item_id, $start, $end, locking: true, exceptReservationId: $id) < $reservation->quantity) {
                 throw ValidationException::withMessages(['status' => 'Stok barang sudah tidak mencukupi. Pengajuan tidak disetujui; pilih jadwal lain.']);
             }
         } elseif ($reservation instanceof G005M010RoomReservation) {
-            if (! $this->availability->roomIsAvailable($reservation->g003_m006_room_id, $start, $end, locking: true)) {
-                throw ValidationException::withMessages(['status' => 'Ruangan sudah digunakan pada jadwal tersebut. Pengajuan tidak disetujui.']);
+            if (! $this->availability->roomIsAvailable($reservation->g003_m006_room_id, $start, $end, locking: true, exceptReservationId: $id)) {
+                throw ValidationException::withMessages(['status' => 'Ruangan tidak lagi tersedia pada jadwal tersebut.']);
             }
         } elseif ($reservation instanceof G005M019VehicleReservation) {
-            if (! $this->availability->vehicleIsAvailable($reservation->g008_m017_vehicle_id, $start, $end, locking: true)) {
-                throw ValidationException::withMessages(['status' => 'Kendaraan sudah digunakan pada jadwal tersebut. Pengajuan tidak disetujui.']);
+            if (! $this->availability->vehicleIsAvailable($reservation->g008_m017_vehicle_id, $start, $end, locking: true, exceptReservationId: $id)) {
+                throw ValidationException::withMessages(['status' => 'Kendaraan tidak lagi tersedia pada jadwal tersebut.']);
             }
+        }
+    }
+
+    private function assertPhysicalHandoverAvailability(string $type, Model $asset, Model $reservation): void
+    {
+        if (! $asset->is_borrowable) {
+            throw ValidationException::withMessages(['status' => 'Aset ini tidak lagi dapat dipinjam.']);
+        }
+
+        // The allocator checks physical availability for individually tracked items.
+        if ($asset instanceof G002M007Item && ! $asset->isBulk()) {
+            return;
+        }
+
+        $outstanding = $asset->{$type.'_reservation'}()
+            ->whereKeyNot($reservation->getKey())
+            ->whereIn('status', [ReservationStatus::CheckedOut->value, ReservationStatus::ReturnRequested->value])
+            ->lockForUpdate();
+
+        $unavailable = $asset instanceof G002M007Item
+            ? $outstanding->pluck('quantity')->sum() + (int) $reservation->quantity > (int) $asset->quantity
+            : $outstanding->first(['id']) !== null;
+
+        if ($unavailable) {
+            throw ValidationException::withMessages(['status' => 'Aset masih dipakai atau pengembaliannya belum dikonfirmasi.']);
         }
     }
 
@@ -1435,6 +1479,19 @@ class LoanRequestService
             'vehicle' => G005M019VehicleReservation::class,
             default => throw ValidationException::withMessages(['status' => 'Jenis kebutuhan tidak valid.']),
         };
+    }
+
+    /** @param class-string<Model> $modelClass */
+    private function lockReservationForReturn(string $modelClass, string $id): Model
+    {
+        $activityId = $modelClass::query()->whereKey($id)->value('g004_m008_activity_id');
+        $activity = $activityId ? G004M008Activity::query()->lockForUpdate()->findOrFail($activityId) : null;
+        $reservation = $modelClass::query()->lockForUpdate()->findOrFail($id);
+        if ($reservation->g004_m008_activity_id !== $activityId) {
+            throw ValidationException::withMessages(['status' => 'Data pengajuan berubah. Muat ulang halaman dan coba kembali.']);
+        }
+
+        return $reservation->setRelation('activity', $activity);
     }
 
     private function validatedReturnOdometer(string $type, Model $reservation, array $data): ?int

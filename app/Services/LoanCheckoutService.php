@@ -16,30 +16,32 @@ use Illuminate\Validation\ValidationException;
 
 class LoanCheckoutService
 {
-    public function __construct(private readonly LoanHandoverQrService $qr) {}
+    public function __construct(
+        private readonly LoanHandoverQrService $qr,
+        private readonly ItemReservationAllocationService $allocations,
+    ) {}
 
     /** @return array<int, array<string, mixed>> */
-    public function instanceOptions(Model $reservation): array
+    public function instanceOptions(Model $reservation, bool $lock = false): array
     {
         if (! $reservation instanceof G005M009ItemReservation || $reservation->item?->isBulk()) {
             return [];
         }
 
-        $allocated = $reservation->item_reservation_detail()
-            ->with('item_instance')
-            ->get()->pluck('item_instance')->filter();
+        $allocatedIds = $reservation->item_reservation_detail()
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->pluck('g002_m015_item_instance_id')->filter();
+        $available = $this->allocations->availableInstances((int) $reservation->g002_m007_item_id)
+            ->when($lock, fn ($query) => $query->lockForUpdate());
+        $allocated = (clone $available)->whereKey($allocatedIds)->get();
+        if ($allocated->count() !== $allocatedIds->count()) {
+            return [];
+        }
+        $additional = $available->whereNotIn('id', $allocatedIds)
+            ->limit(max(0, (int) $reservation->quantity - $allocated->count()))
+            ->get();
 
-        $instances = $allocated->isNotEmpty()
-            ? $allocated
-            : G002M015ItemInstance::query()
-                ->where('g002_m007_item_id', $reservation->g002_m007_item_id)
-                ->where('is_borrowable', true)
-                ->where('is_available', true)
-                ->orderBy('id')
-                ->limit((int) $reservation->quantity)
-                ->get();
-
-        return $instances->map(fn (G002M015ItemInstance $instance): array => [
+        return $allocated->concat($additional)->map(fn (G002M015ItemInstance $instance): array => [
             'item_instance_id' => $instance->id,
             'instance_label' => $instance->code ?: ($instance->name ?? '#'.$instance->id),
             'is_ok' => true,
@@ -72,7 +74,7 @@ class LoanCheckoutService
                 throw ValidationException::withMessages(['status' => 'Hanya pengelola dapat memulai penyerahan yang telah disetujui.']);
             }
 
-            if ($reservation->outboundReceipt()->exists()) {
+            if ($reservation->outboundReceipt) {
                 throw ValidationException::withMessages(['status' => 'Penyerahan sudah dicatat. Tunggu konfirmasi atau gunakan penanganan khusus.']);
             }
 
@@ -228,9 +230,13 @@ class LoanCheckoutService
         if (! $reservation) {
             throw ValidationException::withMessages(['status' => 'Reservasi tidak ditemukan.']);
         }
-        G004M008Activity::query()->whereKey($reservation->g004_m008_activity_id)->lockForUpdate()->firstOrFail();
-        $fresh = $reservation->newQuery()
-            ->with(['activity', 'outboundReceipt'])->lockForUpdate()->findOrFail($id);
+        $activity = G004M008Activity::query()->lockForUpdate()->findOrFail($reservation->g004_m008_activity_id);
+        // Match approval's activity -> asset -> reservation lock order.
+        $asset = $reservation->{$type}()->lockForUpdate()->firstOrFail();
+        $fresh = $reservation->newQuery()->lockForUpdate()->findOrFail($id);
+        $fresh->setRelation('activity', $activity);
+        $fresh->setRelation($type, $asset);
+        $fresh->setRelation('outboundReceipt', $fresh->outboundReceipt()->lockForUpdate()->first());
 
         return $fresh;
     }
@@ -251,7 +257,7 @@ class LoanCheckoutService
                 'photo' => $data['photo'] ?? null,
             ]];
         } else {
-            $options = $this->instanceOptions($reservation);
+            $options = $this->instanceOptions($reservation, lock: true);
             if (count($options) !== (int) $reservation->quantity) {
                 throw ValidationException::withMessages(['data.instances' => 'Jumlah barang satuan yang tersedia tidak mencukupi.']);
             }

@@ -145,7 +145,7 @@ class LoanHandoverDocumentService
     }
 
     /**
-     * Inline only trusted local JPEG/PNG uploads from loan-specific paths.
+     * Inline JPEG/PNG files from the configured storage and loan-specific paths.
      * Never accept remote URLs, SVG, traversal paths or unbounded files.
      */
     private function safeImage(?string $path, string $folder): ?string
@@ -156,7 +156,16 @@ class LoanHandoverDocumentService
             return null;
         }
 
-        $disk = Storage::disk(config('filament.default_filesystem_disk') ?: config('filesystems.default', 'local'));
+        $disk = Storage::disk('local');
+        if (! $disk->exists($path)) {
+            // Older forms wrote to Filament's default disk. Keep those files
+            // readable through the same authorized document route.
+            $legacyDisk = config('filament.default_filesystem_disk') ?: config('filesystems.default', 'local');
+            if ($legacyDisk === 'local') {
+                return null;
+            }
+            $disk = Storage::disk($legacyDisk);
+        }
 
         if (! $disk->exists($path) || $disk->size($path) > 1500000) {
             return null;

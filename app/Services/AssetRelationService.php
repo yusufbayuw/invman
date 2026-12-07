@@ -30,6 +30,7 @@ final class AssetRelationService
             }
             abort_unless($actor->can('update', $parent) && $actor->can('view', $child), 403);
             if ($parent->g001_m001_unit_id !== $child->g001_m001_unit_id
+                || $parent->item?->g001_m001_unit_id !== $child->item?->g001_m001_unit_id
                 || $parent->item?->g002_m003_item_management_id !== $child->item?->g002_m003_item_management_id) {
                 throw ValidationException::withMessages(['child_instance_id' => 'Relasi hanya boleh dalam unit dan pengelola barang yang sama.']);
             }
@@ -94,7 +95,8 @@ final class AssetRelationService
             $units = G002M015ItemInstance::query()->whereKey([$snapshot->parent_instance_id, $snapshot->child_instance_id])
                 ->orderBy('id')->lockForUpdate()->get();
             $relation = AssetRelation::query()->lockForUpdate()->findOrFail($relation->id);
-            abort_unless($actor->can('update', $relation->parentInstance), 403);
+            abort_unless($actor->can('update', $relation->parentInstance)
+                && $actor->can('view', $relation->childInstance), 403);
             foreach ($units as $unit) {
                 if ($unit->item_reservation_detail()->whereHas('item_reservation', fn ($query) => $query->whereIn('status', [
                     'submitted', 'approved', 'checked_out', 'return_requested', 'partially_approved',

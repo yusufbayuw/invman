@@ -10,10 +10,13 @@ use App\Models\G003M006Room;
 use App\Models\TicketCategory;
 use App\Models\User;
 use App\Services\ModuleManager;
+use App\Services\TicketAttachmentSecurity;
 use App\Services\TicketService;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -117,6 +120,61 @@ class TicketReportingUxTest extends TestCase
         $this->assertArrayHasKey($foreignId, $service->searchAssets('item', 'SECRET-22', null, $f['facility']));
         $this->assertSame([], $service->searchAssets('item', 'ZB-987', $f['otherRoom']->id, $f['reporter']));
         $this->assertArrayHasKey($lastId, $service->searchAssets('item', 'ZB-987', $f['room']->id, $f['reporter']));
+    }
+
+    public function test_rejected_attachment_rolls_back_report_and_audit_before_retry(): void
+    {
+        $f = $this->fixture();
+        $disk = Storage::fake('local');
+        $path = TicketAttachmentSecurity::uploadDirectory($f['reporter']).'/ruang.pdf';
+        $disk->put($path, 'Invalid PDF content');
+
+        $form = Livewire::actingAs($f['reporter'])->test(CreateTicket::class)
+            ->fillForm([
+                'ticket_category_id' => TicketCategory::query()->where('slug', 'maintenance_hvac')->value('id'),
+                'location' => 'Ruang Guru',
+                'description' => 'AC mati ketika ruangan digunakan.',
+                'reported_urgency' => 'normal',
+                'link_asset' => true,
+                'asset_type' => 'room',
+                'asset_id' => $f['room']->id,
+                'files' => [$path],
+            ]);
+
+        $form->call('create')->assertHasErrors();
+        $this->assertDatabaseCount('tickets', 0);
+        $this->assertDatabaseCount('ticket_maintenance_cases', 0);
+        $this->assertDatabaseCount('ticket_events', 0);
+        $this->assertDatabaseCount('ticket_asset_links', 0);
+        $this->assertDatabaseCount('ticket_attachments', 0);
+
+        $disk->put($path, '%PDF-1.4 test');
+        $form->call('create')->assertHasNoErrors();
+        $this->assertDatabaseCount('tickets', 1);
+        $this->assertDatabaseCount('ticket_events', 2);
+        $this->assertDatabaseCount('ticket_attachments', 1);
+    }
+
+    public function test_uploaded_report_evidence_uses_private_ticket_routes(): void
+    {
+        $f = $this->fixture();
+        $disk = Storage::fake('local');
+        Livewire::actingAs($f['reporter'])->test(CreateTicket::class)
+            ->fillForm([
+                'ticket_category_id' => TicketCategory::query()->where('slug', 'maintenance_hvac')->value('id'),
+                'location' => 'Ruang Guru',
+                'description' => 'AC mati ketika ruangan digunakan.',
+                'reported_urgency' => 'normal',
+            ])
+            ->set('data.files', [UploadedFile::fake()->createWithContent('ruang.pdf', '%PDF-1.4 test')])
+            ->call('create')
+            ->assertHasNoErrors();
+
+        $attachment = \App\Models\TicketAttachment::query()->sole();
+        $this->assertStringStartsWith(TicketAttachmentSecurity::uploadDirectory($f['reporter']).'/', $attachment->path);
+        $disk->assertExists($attachment->path);
+        $this->get($attachment->preview_url)->assertOk();
+        $this->actingAs($f['other'])->get($attachment->preview_url)->assertNotFound();
     }
 
     public function test_room_lookup_searches_only_existing_name_column_and_preserves_unit_scoping(): void

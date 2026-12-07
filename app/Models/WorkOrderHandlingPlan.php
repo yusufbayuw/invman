@@ -12,6 +12,8 @@ class WorkOrderHandlingPlan extends Model
     public $incrementing = false;
     protected $keyType = 'string';
 
+    protected $attributes = ['version' => 1];
+
     protected $fillable = [
         'ticket_id', 'decision', 'execution_mode', 'vendor_name', 'vendor_scope', 'reason',
         'recorded_by', 'recorded_at', 'acknowledged_by', 'acknowledged_at',
@@ -21,6 +23,7 @@ class WorkOrderHandlingPlan extends Model
     ];
 
     protected $casts = [
+        'version' => 'integer',
         'recorded_at' => 'datetime', 'acknowledged_at' => 'datetime',
         'vendor_dispatched_at' => 'datetime', 'vendor_completed_at' => 'datetime',
         'vendor_inspected_at' => 'datetime', 'vendor_accepted' => 'boolean',
@@ -36,4 +39,12 @@ class WorkOrderHandlingPlan extends Model
     public function ticket(): BelongsTo { return $this->belongsTo(Ticket::class); }
     public function recorder(): BelongsTo { return $this->belongsTo(User::class, 'recorded_by'); }
     public function acknowledger(): BelongsTo { return $this->belongsTo(User::class, 'acknowledged_by'); }
+
+    public function dispositionSnapshot(): array
+    {
+        return array_intersect_key($this->attributesToArray(), array_flip([
+            'version', 'decision', 'execution_mode', 'vendor_name', 'vendor_scope', 'reason',
+            'recorded_by', 'recorded_at', 'acknowledged_by', 'acknowledged_at',
+        ]));
+    }
 }

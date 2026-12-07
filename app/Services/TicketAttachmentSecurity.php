@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\User;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\Process\ExecutableFinder;
@@ -17,6 +18,11 @@ class TicketAttachmentSecurity
         'png' => 'image/png',
         'pdf' => 'application/pdf',
     ];
+
+    public static function uploadDirectory(User $uploader): string
+    {
+        return 'tickets/attachments/uploader-'.$uploader->getKey();
+    }
 
     /**
      * Examine the stored bytes, not a client-supplied MIME type. Used on uploads

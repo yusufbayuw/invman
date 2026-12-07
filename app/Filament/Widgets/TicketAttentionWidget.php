@@ -56,13 +56,15 @@ class TicketAttentionWidget extends TableWidget
                         ->wrap()
                         ->color(fn (Ticket $record): string => match ($record->status) {
                             'open', 'reopened' => 'danger',
-                            'triaged', 'waiting_parts', 'waiting_requester', 'resolved' => 'warning',
+                            'triaged', 'waiting_parts', 'waiting_requester' => 'warning',
+                            'resolved' => $record->maintenance?->verified_at ? 'info' : 'warning',
                             default => 'info',
                         })
                         ->formatStateUsing(fn (Ticket $record): string => match ($record->status) {
                             'open' => 'Perlu ditinjau', 'triaged' => 'Ditugaskan',
                             'in_progress' => 'Dikerjakan', 'waiting_parts' => 'Menunggu material',
-                            'waiting_requester' => 'Menunggu pelapor', 'resolved' => 'Menunggu verifikasi',
+                            'waiting_requester' => 'Menunggu pelapor',
+                            'resolved' => $record->maintenance?->verified_at ? 'Sudah diverifikasi' : 'Menunggu verifikasi',
                             'reopened' => 'Dibuka kembali', default => ucfirst($record->status),
                         }),
                     Tables\Columns\TextColumn::make('assignee.name')->label('Petugas')->placeholder('Belum ditugaskan')

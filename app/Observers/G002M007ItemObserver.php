@@ -55,6 +55,13 @@ class G002M007ItemObserver
                 'quantity' => 'Jumlah barang dikelola melalui data Barang Satuan.',
             ]);
         }
+        if ($item->isBulk() && $item->isDirty('is_borrowable')) {
+            // A stock correction may have changed the total since the edit form was opened.
+            $current = $item->newQuery()->lockForUpdate()->findOrFail($item->getKey(), ['quantity', 'available_quantity']);
+            $item->available_quantity = $current->available_quantity;
+            $item->syncOriginalAttribute('available_quantity');
+            $item->available_quantity = $item->is_borrowable ? $current->quantity : 0;
+        }
     }
 
     /**

@@ -4,10 +4,12 @@ namespace Tests\Feature;
 
 use App\Filament\Resources as R;
 use App\Models as M;
+use App\Services\AssetRelationService;
 use App\Services\LoanRequestService;
 use App\Services\TicketService;
 use Database\Seeders\RoleSeeder;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Select;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -74,6 +76,80 @@ class ResourceRelationCrudTest extends TestCase
         Livewire::test(R\G002M007ItemResource\RelationManagers\ItemInstanceRelationManager::class, [
             'ownerRecord' => $individual, 'pageClass' => R\G002M007ItemResource\Pages\ViewG002M007Item::class,
         ])->assertTableActionHidden('create');
+    }
+
+    public function test_asset_relation_tables_follow_current_catalog_scope_in_both_directions(): void
+    {
+        $unit = M\G001M001Unit::create(['name' => 'Local unit']);
+        $other = M\G001M001Unit::create(['name' => 'Other unit']);
+        $group = M\G002M003ItemManagement::create(['name' => 'Facilities']);
+        $local = M\G002M007Item::create([
+            'name' => 'Local assets', 'quantity' => 2, 'g001_m001_unit_id' => $unit->id,
+            'g002_m003_item_management_id' => $group->id,
+        ]);
+        $transferred = M\G002M007Item::create([
+            'name' => 'Transferred assets', 'quantity' => 2, 'g001_m001_unit_id' => $unit->id,
+            'g002_m003_item_management_id' => $group->id,
+        ]);
+        [$owner, $localChild] = $local->item_instance()->orderBy('id')->get()->all();
+        [$foreignParent, $foreignChild] = $transferred->item_instance()->orderBy('id')->get()->all();
+        $links = app(AssetRelationService::class);
+        $incoming = $links->connect($foreignParent->id, $owner->id, 'contained', auth()->user());
+        $outgoing = $links->connect($owner->id, $foreignChild->id, 'installed', auth()->user());
+        $visible = $links->connect($owner->id, $localChild->id, 'bundle', auth()->user());
+        $transferred->update(['g001_m001_unit_id' => $other->id]);
+        $sarpras = M\User::factory()->create(['g001_m001_unit_id' => $unit->id]);
+        $sarpras->assignRole(config('role.sarpras'));
+        $page = ['ownerRecord' => $owner, 'pageClass' => R\G002M015ItemInstanceResource\Pages\EditG002M015ItemInstance::class];
+
+        $children = Livewire::actingAs($sarpras)->test(R\G002M015ItemInstanceResource\RelationManagers\AssetRelationsRelationManager::class, $page);
+        $parents = Livewire::test(R\RelationManagers\G002M015ItemInstanceParentRelationsRelationManager::class, $page);
+        $this->assertSame([$visible->id], $children->instance()->getTableRecords()->pluck('id')->all());
+        $this->assertCount(0, $parents->instance()->getTableRecords());
+        $this->assertModelExists($incoming);
+        $this->assertModelExists($outgoing);
+        $this->assertDatabaseCount('asset_relations', 3);
+        try {
+            $links->disconnect($outgoing, $sarpras);
+            $this->fail('A scoped user must not detach an asset outside their unit.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            $this->assertSame(403, $exception->getStatusCode());
+        }
+        $this->assertModelExists($outgoing);
+    }
+
+    public function test_asset_relation_select_searches_past_preload_within_catalog_scope(): void
+    {
+        $unit = M\G001M001Unit::create(['name' => 'Local unit']);
+        $other = M\G001M001Unit::create(['name' => 'Other unit']);
+        $item = M\G002M007Item::create([
+            'name' => 'Alpha candidate', 'quantity' => 202, 'g001_m001_unit_id' => $unit->id,
+        ]);
+        $owner = $item->item_instance()->oldest('id')->firstOrFail();
+        $match = $item->item_instance()->latest('id')->firstOrFail();
+        $match->update(['name' => 'Zulu candidate', 'code' => 'ZULU-LOCAL']);
+        $foreignItem = M\G002M007Item::create([
+            'name' => 'Prior owner', 'quantity' => 1, 'g001_m001_unit_id' => $unit->id,
+        ]);
+        $foreign = $foreignItem->item_instance()->firstOrFail();
+        $foreign->update(['name' => 'Zulu foreign', 'code' => 'ZULU-FOREIGN']);
+        $foreignItem->update(['g001_m001_unit_id' => $other->id]);
+        $component = Livewire::test(R\G002M015ItemInstanceResource\RelationManagers\AssetRelationsRelationManager::class, [
+            'ownerRecord' => $owner, 'pageClass' => R\G002M015ItemInstanceResource\Pages\EditG002M015ItemInstance::class,
+        ])->mountTableAction('connect');
+        $field = collect($component->instance()->getMountedTableActionForm()->getFlatComponents())
+            ->first(fn ($field) => $field instanceof Select && $field->getName() === 'child_instance_id');
+
+        $this->assertNotNull($field);
+        $this->assertArrayNotHasKey($match->id, $field->getOptions());
+        $this->assertSame([$match->id => 'ZULU-LOCAL - Zulu candidate'], $field->getSearchResults('ZULU'));
+        $component->setTableActionData(['child_instance_id' => $match->id, 'relation_type' => 'contained'])
+            ->callMountedTableAction()
+            ->assertHasNoTableActionErrors();
+        $this->assertDatabaseHas('asset_relations', ['parent_instance_id' => $owner->id, 'child_instance_id' => $match->id]);
+
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        app(AssetRelationService::class)->connect($owner->id, $foreign->id, 'contained', auth()->user());
     }
 
     public function test_sarpras_and_asset_managers_can_create_only_within_their_scope_without_delete_grants(): void

@@ -2,14 +2,18 @@
 
 namespace Tests\Feature;
 
+use App\Enums\ReservationStatus;
 use App\Filament\Resources\TicketResource\Pages\ViewTicket;
 use App\Models\G001M001Unit;
 use App\Models\G002M003ItemManagement;
+use App\Models\G002M007Item;
 use App\Models\G003M006Room;
 use App\Models\Ticket;
 use App\Models\TicketCategory;
 use App\Models\User;
 use App\Services\LoanAvailabilityService;
+use App\Services\LoanCheckoutService;
+use App\Services\LoanRequestService;
 use App\Services\TicketAssetSafetyService;
 use App\Services\TicketMaintenanceService;
 use App\Services\TicketService;
@@ -315,6 +319,85 @@ class TicketMaintenanceV3Test extends TestCase
         ]);
     }
 
+    public function test_sla_deadlines_preserve_the_instant_when_calendar_timezone_differs(): void
+    {
+        config()->set('ticket_sla.timezone', 'UTC');
+        $this->travelTo(Carbon::parse('2026-10-19 15:00:00', config('app.timezone')));
+        $d = $this->context();
+        $due = $d['ticket']->fresh()->maintenance->response_due_at;
+
+        $this->assertEquals(Carbon::parse('2026-10-19 16:00:00', 'UTC'), $due);
+        $this->travelTo(Carbon::parse('2026-10-19 15:59:59', 'UTC'));
+        $sla = app(TicketSlaService::class);
+        $this->assertSame(0, $sla->escalateOverdue());
+        $this->travel(2)->seconds();
+        $this->assertSame(1, $sla->escalateOverdue());
+        $this->assertSame(0, $sla->escalateOverdue());
+    }
+
+    public function test_sla_carries_partial_minutes_across_workdays(): void
+    {
+        $friday = Carbon::parse('2026-10-16 16:59:30', 'Asia/Jakarta');
+        $due = app(TicketSlaService::class)->addWorkingMinutes($friday, 1);
+
+        $this->assertSame('2026-10-19 08:00:30', $due->format('Y-m-d H:i:s'));
+    }
+
+    public function test_bulk_stock_returns_to_service_only_after_its_last_maintenance_hold_clears(): void
+    {
+        $d = $this->context();
+        $item = G002M007Item::query()->create([
+            'g001_m001_unit_id' => $d['unit']->id,
+            'g002_m003_item_management_id' => $d['managerTeam']->id,
+            'name' => 'Kursi lipat tanpa nomor satuan',
+            'tracking_mode' => 'bulk',
+            'quantity' => 5,
+            'is_borrowable' => true,
+        ]);
+        $loans = app(LoanRequestService::class);
+        $from = now()->addHour();
+        $to = now()->addHours(2);
+        $reservation = $loans->submit($d['reporter'], [
+            'name' => 'Peminjaman kursi lipat',
+            'description' => 'Pinjam kursi lipat untuk kegiatan kelas.',
+            'start_time' => $from, 'end_time' => $to,
+            'needs' => [['type' => 'item', 'item_id' => $item->id, 'quantity' => 2]],
+        ])->item_reservation()->sole();
+        $this->actingAs($d['facility']);
+        $loans->processReservation('item', $reservation->id, ReservationStatus::Approved);
+        $loans->processReservation('item', $reservation->id, ReservationStatus::CheckedOut);
+        $this->actingAs($d['reporter']);
+        $loans->requestReservationReturn('item', $reservation->id, [
+            'is_ok' => false, 'notes' => 'Engsel kursi rusak.',
+        ]);
+        $this->actingAs($d['facility']);
+        $loans->confirmReturn('item', $reservation->id);
+        $damagedReturn = Ticket::query()->where('source_key', "return:item:{$reservation->id}:{$item->id}")->sole();
+        $secondHold = app(TicketService::class)->open($d['reporter'], [
+            'ticket_category_id' => $d['ticket']->ticket_category_id,
+            'location' => 'Gudang Kursi',
+            'description' => 'Pengunci lipat perlu diperiksa sebelum kursi dipakai.',
+            'asset_type' => 'item', 'asset_id' => $item->id,
+        ]);
+
+        $available = app(LoanAvailabilityService::class);
+        $this->assertSame('perlu_perbaikan', $item->fresh()->status);
+        $this->assertSame(0, $available->availableItemQuantity($item->id, $from, $to));
+
+        $maintenance = app(TicketMaintenanceService::class);
+        foreach ([$damagedReturn, $secondHold] as $index => $ticket) {
+            $maintenance->approve($ticket, $d['facility'], $d['technician']->id);
+            $maintenance->accept($ticket, $d['technician']);
+            $maintenance->finish($ticket, $d['technician'], 'Engsel dan pengunci lepas.', 'Pasang ulang dan periksa kelayakan.', [], 'complete');
+            $maintenance->verify($ticket, $d['reporter'], true);
+            $maintenance->close($ticket, $d['facility'], true);
+            $this->assertSame($index === 0 ? 0 : 5, $available->availableItemQuantity($item->id, $from, $to));
+        }
+
+        $this->assertSame('tersedia', $item->fresh()->status);
+        $this->assertSame(5, (int) $item->fresh()->available_quantity);
+    }
+
     public function test_single_item_safety_hold_reduces_available_stock_without_disabling_other_instances(): void
     {
         $d = $this->context();
@@ -333,7 +416,7 @@ class TicketMaintenanceV3Test extends TestCase
             'is_borrowable' => true, 'is_available' => true,
             'created_at' => $now, 'updated_at' => $now,
         ]);
-        DB::table('g002_m015_item_instances')->insert([
+        $secondId = DB::table('g002_m015_item_instances')->insertGetId([
             'g002_m007_item_id' => $itemId,
             'g001_m001_unit_id' => $d['unit']->id,
             'name' => 'Proyektor 2', 'code' => 'PJ-002',
@@ -352,14 +435,39 @@ class TicketMaintenanceV3Test extends TestCase
         ]);
         $this->assertSame(1, $availability->availableItemQuantity($itemId, $from, $to));
         $this->assertArrayHasKey($itemId, $availability->itemOptions($from, $to));
+
+        $loans = app(LoanRequestService::class);
+        $reservation = $loans->submit($d['reporter'], [
+            'name' => 'Proyektor untuk kelas',
+            'description' => 'Pinjam satu proyektor yang siap.',
+            'start_time' => $from,
+            'end_time' => $to,
+            'needs' => [['type' => 'item', 'item_id' => $itemId, 'quantity' => 1]],
+        ])->item_reservation()->sole();
+        $this->actingAs($d['facility']);
+        $loans->processReservation('item', $reservation->id, ReservationStatus::Approved);
+        $checkout = app(LoanCheckoutService::class);
+        $options = $checkout->instanceOptions($reservation);
+        $this->assertSame([$secondId], array_column($options, 'item_instance_id'));
+        $checkout->begin('item', $reservation->id, ['instances' => $options]);
+        $this->actingAs($d['reporter']);
+        $checkout->confirm('item', $reservation->id);
+        $this->assertSame($secondId, $reservation->item_reservation_detail()->sole()->g002_m015_item_instance_id);
+        $this->assertSame(0, $availability->availableItemQuantity($itemId, $from, $to));
+
         $maintenance = app(TicketMaintenanceService::class);
         $maintenance->approve($ticket, $d['facility'], $d['technician']->id);
         $maintenance->accept($ticket, $d['technician']);
         $maintenance->finish($ticket, $d['technician'], 'Isolasi kabel robek.', 'Ganti kabel dan uji arus.', [], 'complete');
         $maintenance->verify($ticket, $d['reporter'], true);
         $maintenance->close($ticket, $d['facility'], true);
-        $this->assertSame(2, $availability->availableItemQuantity($itemId, $from, $to));
+        $this->assertSame(1, $availability->availableItemQuantity($itemId, $from, $to));
         $this->assertTrue((bool) DB::table('g002_m015_item_instances')->where('id', $firstId)->value('is_borrowable'));
+
+        $loans->requestReservationReturn('item', $reservation->id, ['is_ok' => true]);
+        $this->actingAs($d['facility']);
+        $loans->confirmReturn('item', $reservation->id);
+        $this->assertSame(2, $availability->availableItemQuantity($itemId, $from, $to));
     }
 
     public function test_batched_picker_limits_safety_queries_and_preserves_option_order(): void

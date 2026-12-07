@@ -30,9 +30,11 @@ final class AssetManagerMutationGuard
             return $data;
         }
 
-        $managementId = (int) ($data['g002_m003_item_management_id']
-            ?? $existing?->g002_m003_item_management_id ?? 0);
+        $managementId = array_key_exists('g002_m003_item_management_id', $data)
+            ? $data['g002_m003_item_management_id']
+            : $existing?->g002_m003_item_management_id;
         abort_unless($user->hasRole(config('role.pengelola_barang'))
+            && filled($managementId)
             && $user->itemManagements()->whereKey($managementId)->exists()
             && ($existing === null || $user->itemManagements()
                 ->whereKey($existing->g002_m003_item_management_id)->exists()), 403);

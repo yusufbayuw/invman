@@ -1,0 +1,364 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Filament\Pages\PersetujuanPengadaan;
+use App\Filament\Resources\RelationManagers\TicketWorkOrderMaterialOrdersRelationManager;
+use App\Filament\Resources\RelationManagers\TicketWorkOrderMaterialsRelationManager;
+use App\Filament\Resources\TicketResource;
+use App\Filament\Resources\TicketResource\Pages\ViewTicket;
+use App\Models\G001M001Unit;
+use App\Models\G002M003ItemManagement;
+use App\Models\Ticket;
+use App\Models\TicketCategory;
+use App\Models\TicketTeamMember;
+use App\Models\User;
+use App\Models\WorkOrderAssignment;
+use App\Models\WorkOrderJobTitle;
+use App\Models\WorkOrderWorkflow;
+use App\Services\ModuleManager;
+use App\Services\TicketMaintenanceService;
+use App\Services\TicketService;
+use App\Services\WorkOrderMaterialsService;
+use App\Services\WorkOrderWorkflowService;
+use Database\Seeders\RoleSeeder;
+use Filament\Facades\Filament;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+use Tests\TestCase;
+
+class WorkOrderProcurementV4Test extends TestCase
+{
+    use RefreshDatabase;
+
+    private WorkOrderMaterialsService $materials;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->seed(RoleSeeder::class);
+        $this->materials = app(WorkOrderMaterialsService::class);
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+    }
+
+    private function fixture(bool $publish = true): array
+    {
+        $unit = G001M001Unit::query()->create(['name' => 'Unit Material']);
+        $reporter = User::factory()->create(['g001_m001_unit_id' => $unit->id]);
+        $reporter->assignRole(config('role.sarpras'));
+        $admin = User::factory()->create();
+        $admin->assignRole(config('role.admin'));
+        $team = User::factory()->create(['g001_m001_unit_id' => $unit->id]);
+        TicketTeamMember::query()->create([
+            'user_id' => $team->id, 'team_name' => 'Tim Bangunan', 'team_type' => 'field',
+            'position' => 'lead', 'is_active' => true,
+        ]);
+
+        $titles = [];
+        $actors = [];
+        foreach (['staff', 'supervisor', 'manager'] as $role) {
+            $titles[$role] = $title = WorkOrderJobTitle::query()->create(['name' => 'Jabatan uji '.$role]);
+            $actors[$role] = User::factory()->create();
+            $this->grant($actors[$role], $title, $unit);
+        }
+        $actors['staff']->assignRole(config('role.fasilitas'));
+        $steps = [];
+        foreach (['supervisor', 'manager'] as $stage) {
+            $steps[] = ['key' => 'start_'.$stage, 'label' => 'Awal '.$stage, 'checkpoint' => 'start',
+                'resolver' => 'job_title', 'job_title_id' => $titles[$stage]->id];
+        }
+        $workflow = WorkOrderWorkflow::query()->create([
+            'g001_m001_unit_id' => $unit->id, 'created_by' => $admin->id, 'version' => 1, 'status' => 'draft',
+            'assign_job_title_id' => $titles['staff']->id, 'material_procurement_v4' => true,
+            'purchase_supervisor_title_id' => $titles['supervisor']->id, 'purchase_manager_title_id' => $titles['manager']->id,
+            'steps' => $steps,
+        ]);
+        if ($publish) {
+            app(WorkOrderWorkflowService::class)->publish($workflow, $admin);
+        }
+
+        return $actors + compact('unit', 'reporter', 'admin', 'team', 'titles', 'workflow', 'steps');
+    }
+
+    private function grant(User $actor, WorkOrderJobTitle $title, G001M001Unit $unit, ?G002M003ItemManagement $group = null): WorkOrderAssignment
+    {
+        return WorkOrderAssignment::query()->create([
+            'user_id' => $actor->id, 'work_order_job_title_id' => $title->id,
+            'g001_m001_unit_id' => $unit->id, 'g002_m003_item_management_id' => $group?->id,
+        ]);
+    }
+
+    private function open(User $reporter): Ticket
+    {
+        return app(TicketService::class)->open($reporter, [
+            'ticket_category_id' => TicketCategory::query()->where('slug', 'maintenance_building')->firstOrFail()->id,
+            'location' => 'Ruang kelas', 'description' => 'Plafon ruangan retak dan harus diperbaiki sebelum dipakai.',
+        ]);
+    }
+
+    private function start(array $d, ?Ticket $ticket = null): Ticket
+    {
+        $ticket ??= $this->open($d['reporter']);
+        $workflow = app(WorkOrderWorkflowService::class);
+        $maintenance = app(TicketMaintenanceService::class);
+        $this->denied(fn () => $maintenance->approve($ticket, $d['staff'], $d['team']->id));
+        foreach (['supervisor', 'manager'] as $role) {
+            $workflow->decide($workflow->next($ticket, 'start'), $d[$role], true, 'Rencana perbaikan layak.');
+        }
+        $maintenance->approve($ticket, $d['staff'], $d['team']->id);
+        $maintenance->accept($ticket, $d['team']);
+
+        return $ticket->fresh();
+    }
+
+    private function denied(callable $action): void
+    {
+        try {
+            $action();
+            $this->fail('Tindakan pengadaan yang dilarang berhasil.');
+        } catch (ValidationException $exception) {
+            $this->assertNotEmpty($exception->errors());
+        }
+    }
+
+    public function test_native_material_workflow_reaches_issue_through_two_separate_approvals_and_independent_qc(): void
+    {
+        $d = $this->fixture();
+        $ticket = $this->start($d);
+        $this->assertSame($d['workflow']->id, $ticket->procurement_workflow_id);
+        $params = ['ownerRecord' => $ticket, 'pageClass' => ViewTicket::class];
+
+        Livewire::actingAs($d['team'])->test(TicketWorkOrderMaterialsRelationManager::class, $params)
+            ->callTableAction('add_requirement', data: ['name' => 'Panel plafon', 'quantity' => 8, 'unit' => 'lembar'])
+            ->assertHasNoTableActionErrors();
+        $line = $ticket->workOrderMaterials()->sole();
+        $this->denied(fn () => $this->materials->submitShortage($line, $d['team'], 5, 'Stok belum dikonfirmasi.', (string) Str::uuid()));
+        Livewire::actingAs($d['staff'])->test(TicketWorkOrderMaterialsRelationManager::class, $params)
+            ->callTableAction('allocate_stock', $line->getKey(), ['quantity' => 3, 'source' => 'Gudang fisik A'])
+            ->assertHasNoTableActionErrors();
+        $this->assertSame('5.000', $this->materials->summary($line)['shortage']);
+        $line->refresh();
+        Livewire::actingAs($d['team'])->test(TicketWorkOrderMaterialsRelationManager::class, $params)
+            ->assertTableActionHidden('request_purchase', $line->getKey())
+            ->callTableAction('submit_shortage', $line->getKey(), ['quantity' => 5, 'reason' => 'Lima panel masih kurang.'])
+            ->assertHasNoTableActionErrors();
+        $order = $ticket->materialPurchaseOrders()->sole();
+        $this->assertSame('0.000', $this->materials->summary($line)['shortage']);
+        Livewire::actingAs($d['staff'])->test(TicketWorkOrderMaterialOrdersRelationManager::class, $params)
+            ->assertTableActionHidden('approve_purchase', $order->getKey())
+            ->callTableAction('review_shortage', $order->getKey(), [
+                'quantity' => 5, 'specification' => 'Panel tahan lembap 9 mm',
+                'estimate' => '725000', 'budget' => 'RKA-26-001', 'notes' => 'Spesifikasi dan anggaran diperiksa.',
+            ])->assertHasNoTableActionErrors();
+        $revision = $order->currentRevision()->sole();
+        $this->assertSame($d['staff']->id, $revision->reviewed_by);
+        $this->assertSame('725000', $revision->estimate_idr);
+
+        $this->actingAs($d['supervisor'])->get(TicketResource::getUrl('view', ['record' => $ticket]))->assertNotFound();
+        $this->get(PersetujuanPengadaan::getUrl())->assertOk();
+        Livewire::test(PersetujuanPengadaan::class)->assertCanSeeTableRecords([$order])
+            ->assertSee('RKA-26-001')->assertTableActionHidden('decide_manager', $order->getKey())
+            ->callTableAction('decide_supervisor', $order->getKey(), ['decision' => 'approved', 'reason' => 'Kebutuhan dan spesifikasi sesuai.'])
+            ->assertHasNoTableActionErrors();
+        Livewire::actingAs($d['manager'])->test(PersetujuanPengadaan::class)
+            ->assertCanSeeTableRecords([$order])
+            ->callTableAction('decide_manager', $order->getKey(), ['decision' => 'approved', 'reason' => 'Anggaran yang diajukan sesuai.'])
+            ->assertHasNoTableActionErrors();
+
+        Livewire::actingAs($d['staff'])->test(TicketWorkOrderMaterialOrdersRelationManager::class, $params)
+            ->assertTableActionHidden('place_order', $order->getKey())
+            ->callTableAction('place_procurement_order', $order->getKey(), ['vendor' => 'Toko Panel', 'reference' => 'PO-01', 'amount' => '725000'])
+            ->assertHasNoTableActionErrors();
+        $this->assertSame('725000', $order->fresh()->amount);
+        $this->assertSame('ordered', $order->fresh()->status);
+        $this->assertSame([$d['staff']->id, $d['supervisor']->id, $d['manager']->id],
+            $revision->decisions()->orderBy('id')->pluck('actor_id')->all());
+
+        $receipt = $this->materials->receive($order, $d['staff'], 3, 'SJ-01');
+        $this->denied(fn () => $this->materials->inspect($receipt, $d['staff'], 3, 'Tidak boleh oleh penerima.'));
+        $this->denied(fn () => $this->materials->issue($line, $d['staff'], 8));
+        $inspector = User::factory()->create();
+        $this->grant($inspector, $d['titles']['staff'], $d['unit']);
+        $this->materials->inspect($receipt, $inspector, 2, 'Satu panel pecah saat dikirim.');
+        $this->assertSame('1.000', $this->materials->summary($line)['shortage']);
+        $this->assertSame('5.000', $order->fresh()->quantity);
+        $receipt2 = $this->materials->receive($order, $d['staff'], 2, 'SJ-02');
+        $this->materials->inspect($receipt2, $inspector, 2, 'Jenis dan kondisi sesuai.');
+        $replacement = $this->materials->submitShortage($line, $d['team'], 1, 'Penggantian panel yang rusak.', (string) Str::uuid());
+        $this->assertSame('staff_review', $replacement->status);
+        $this->materials->issue($line, $d['staff'], 7);
+        $this->denied(fn () => $this->materials->assertAllIssued($ticket));
+        $this->assertSame('7.000', $this->materials->summary($line)['issued']);
+        $replacementRevision = $this->materials->reviewShortage($replacement, $d['staff'], null, 1, 'Panel tahan lembap 9 mm', 145000, 'RKA-26-001', 'Untuk panel yang ditolak QC.');
+        foreach (['supervisor', 'manager'] as $role) {
+            $this->materials->decideProcurement($replacement, $d[$role], $replacementRevision->id, $role, 'approved', 'Penggantian diperlukan.');
+        }
+        $this->materials->placeProcurementOrder($replacement, $d['staff'], $replacementRevision->id, 'Toko Panel', 'PO-02', 145000);
+        $lastReceipt = $this->materials->receive($replacement, $d['staff'], 1, 'SJ-03');
+        $this->materials->inspect($lastReceipt, $inspector, 1, 'Barang pengganti sesuai.');
+        $this->materials->issue($line, $d['staff'], 1);
+        app(TicketMaintenanceService::class)->finish($ticket, $d['team'], 'Panel lama berjamur.', 'Panel diganti dan diuji.', [
+            ['name' => 'Panel plafon', 'quantity' => 8, 'unit' => 'lembar'],
+        ], 'complete');
+        $this->assertSame('resolved', $ticket->fresh()->status);
+        $this->assertSame('8.000', $this->materials->summary($line)['issued']);
+    }
+
+    public function test_revision_scope_conflicts_and_legacy_bypass_are_checked_under_the_ticket(): void
+    {
+        $d = $this->fixture();
+        $ticket = $this->start($d);
+        $line = $this->materials->addRequirement($ticket, $d['team'], 'Panel', 'lembar', 6);
+        $this->materials->allocateStock($line, $d['staff'], 1, 'Gudang A');
+        $this->denied(fn () => $this->materials->requestPurchase($line, $d['team'], 5, 'Mencoba alur lama.'));
+        $this->denied(fn () => $this->materials->submitShortage($line, $d['staff'], 5, 'Hanya tim yang mengajukan.', (string) Str::uuid()));
+        $this->denied(fn () => $this->materials->submitShortage($line, $d['team'], 6, 'Melebihi sisa kebutuhan.', (string) Str::uuid()));
+        $submissionKey = (string) Str::uuid();
+        $order = $this->materials->submitShortage($line, $d['team'], 5, 'Panel tidak tersedia.', $submissionKey);
+        $retried = $this->materials->submitShortage($line, $d['team'], 5, 'Panel tidak tersedia.', $submissionKey);
+        $this->assertSame($order->id, $retried->id);
+        $this->assertDatabaseCount('work_order_material_orders', 1);
+        $this->denied(fn () => $this->materials->submitShortage($line, $d['team'], 1, 'Panel tidak tersedia.', $submissionKey));
+        $this->denied(fn () => $this->materials->submitShortage($line, $d['team'], 1, 'Permintaan duplikat kekurangan.', (string) Str::uuid()));
+        $this->denied(fn () => $this->materials->approvePurchase($order, $d['staff'], true, 'Mencoba approval lama.'));
+        $this->denied(fn () => $this->materials->reviewShortage($order, $d['staff'], null, 5, 'Panel 9 mm', '750000.01', 'RKA-1', 'Periksa catatan.'));
+        $first = $this->materials->reviewShortage($order, $d['staff'], null, 5, 'Panel 9 mm', '750000', 'RKA-1', 'Periksa catatan.');
+
+        $otherUnit = G001M001Unit::query()->create(['name' => 'Di luar unit']);
+        $otherGroup = G002M003ItemManagement::query()->create(['name' => 'Di luar kelompok']);
+        $wrongUnit = User::factory()->create();
+        $wrongGroup = User::factory()->create();
+        $inactive = User::factory()->create();
+        $this->grant($wrongUnit, $d['titles']['supervisor'], $otherUnit);
+        $this->grant($wrongGroup, $d['titles']['supervisor'], $d['unit'], $otherGroup);
+        $this->grant($inactive, $d['titles']['supervisor'], $d['unit']);
+        $inactive->update(['is_enabled' => false]);
+        foreach (['staff', 'team', 'reporter'] as $role) {
+            $this->grant($d[$role], $d['titles']['supervisor'], $d['unit']);
+        }
+        $this->grant($d['supervisor'], $d['titles']['manager'], $d['unit']);
+        foreach ([$wrongUnit, $wrongGroup, $inactive, $d['staff'], $d['team'], $d['reporter'], $d['admin']] as $unqualified) {
+            $this->denied(fn () => $this->materials->decideProcurement($order, $unqualified, $first->id, 'supervisor', 'approved', 'Mencoba setujui.'));
+            $this->assertFalse($this->materials->procurementInbox($unqualified)->exists());
+        }
+
+        $this->denied(fn () => $this->materials->decideProcurement($order, $d['manager'], $first->id, 'manager', 'approved', 'Tahap terlalu dini.'));
+        $this->materials->decideProcurement($order, $d['supervisor'], $first->id, 'supervisor', 'approved', 'Kebutuhan diperiksa.');
+        $this->denied(fn () => $this->materials->decideProcurement($order, $d['supervisor'], $first->id, 'manager', 'approved', 'Aktor sama dilarang.'));
+        $this->assertFalse($this->materials->procurementInbox($d['supervisor'])->exists());
+        $this->materials->decideProcurement($order, $d['manager'], $first->id, 'manager', 'revise', 'Kurangi jumlah dan perbaiki anggaran.');
+        $this->assertSame('revision_requested', $order->fresh()->status);
+        $this->denied(fn () => $this->materials->reviewShortage($order, $d['staff'], null, 4, 'Panel 12 mm', 600000, 'RKA-2', 'Alasan versi baru.'));
+        $second = $this->materials->reviewShortage($order, $d['staff'], $first->id, 4, 'Panel 12 mm', 600000, 'RKA-2', 'Alasan versi baru.');
+        $this->assertSame('1.000', $this->materials->summary($line)['shortage']);
+        $this->assertSame('750000', $first->fresh()->estimate_idr);
+        $this->assertSame('600000', $second->estimate_idr);
+        $this->assertSame('5.000', $order->fresh()->requested_quantity);
+        $this->assertSame('revise', $first->decisions()->where('stage', 'manager')->sole()->decision);
+        $this->denied(fn () => $first->update(['estimate_idr' => '12']));
+        $this->denied(fn () => $this->materials->decideProcurement($order, $d['supervisor'], $first->id, 'supervisor', 'approved', 'Versi lama dilarang.'));
+        $this->denied(fn () => $this->materials->decideProcurement($order, $d['manager'], $second->id, 'manager', 'approved', 'Perlu persetujuan ulang.'));
+        $this->materials->decideProcurement($order, $d['supervisor'], $second->id, 'supervisor', 'approved', 'Perubahan sesuai.');
+        $this->materials->decideProcurement($order, $d['manager'], $second->id, 'manager', 'approved', 'Anggaran diperbarui.');
+        $this->denied(fn () => $this->materials->placeOrder($order, $d['staff'], 'Toko Panel', 'PO-1', '600000'));
+        $this->denied(fn () => $this->materials->placeProcurementOrder($order, $d['staff'], $first->id, 'Toko Panel', 'PO-1', '600000'));
+        $this->denied(fn () => $this->materials->placeProcurementOrder($order, $d['staff'], $second->id, 'Toko Panel', 'PO-1', '750000'));
+        $this->denied(fn () => $this->materials->placeProcurementOrder($order, $d['staff'], $second->id, 'Toko Panel', 'PO-1', '599999'));
+        $order->fresh()->forceFill(['quantity' => '5.000'])->save();
+        $this->denied(fn () => $this->materials->placeProcurementOrder($order, $d['staff'], $second->id, 'Toko Panel', 'PO-1', '600000'));
+        $order->fresh()->forceFill(['quantity' => '4.000'])->save();
+        $third = $this->materials->reviewShortage($order, $d['staff'], $second->id, 4, 'Panel 12 mm', 605000, 'RKA-2', 'Harga berubah sebelum pencatatan.');
+        $this->denied(fn () => $this->materials->placeProcurementOrder($order, $d['staff'], $third->id, 'Toko Panel', 'PO-1', '605000'));
+        $this->materials->cancelProcurement($order, $d['staff'], $third->id, 'Stok lokal ditemukan.');
+        $this->assertSame('cancelled', $order->fresh()->status);
+        $this->assertSame('5.000', $this->materials->summary($line)['shortage']);
+        $this->assertDatabaseCount('work_order_procurement_decisions', 7);
+    }
+
+    public function test_full_stock_and_explicit_no_material_and_module_hard_off(): void
+    {
+        $d = $this->fixture();
+        $ticket = $this->start($d);
+        $params = ['ownerRecord' => $ticket, 'pageClass' => ViewTicket::class];
+        $this->denied(fn () => $this->materials->assertAllIssued($ticket));
+        Livewire::actingAs($d['team'])->test(TicketWorkOrderMaterialsRelationManager::class, $params)
+            ->callTableAction('no_material')->assertHasNoTableActionErrors();
+        $this->assertSame($d['team']->id, $ticket->fresh()->no_material_by);
+        $this->assertTrue($this->materials->allIssued($ticket->fresh()));
+        $line = $this->materials->addRequirement($ticket, $d['team'], 'Panel', 'lembar', 4);
+        $this->assertNull($ticket->fresh()->no_material_at);
+        $this->materials->allocateStock($line, $d['staff'], 2, 'Gudang B');
+        $this->materials->allocateStock($line, $d['staff'], 2, 'Gudang B');
+        $this->assertSame('2.000', $line->fresh()->stock_allocated_quantity);
+        $this->assertSame('2.000', $this->materials->summary($line)['shortage']);
+        $this->denied(fn () => $this->materials->allocateStock($line, $d['staff'], 1, 'Gudang B'));
+        $this->materials->allocateStock($line, $d['staff'], 4, 'Gudang B');
+        $this->denied(fn () => $this->materials->submitShortage($line, $d['team'], 1, 'Stok sudah mencukupi.', (string) Str::uuid()));
+        $this->materials->issue($line, $d['staff'], 4);
+        $this->assertTrue($this->materials->allIssued($ticket->fresh()));
+        $this->assertDatabaseCount('work_order_material_orders', 0);
+
+        $secondLine = $this->materials->addRequirement($ticket, $d['team'], 'Sekrup', 'pcs', 4);
+        $this->materials->allocateStock($secondLine, $d['staff'], 0, 'Gudang B');
+        $order = $this->materials->submitShortage($secondLine, $d['team'], 4, 'Stok fisik kosong.', (string) Str::uuid());
+        $revision = $this->materials->reviewShortage($order, $d['staff'], null, 4, 'Sekrup baja', 15000, 'RKA-3', 'Telah ditinjau staf.');
+        $this->grant($d['admin'], $d['titles']['supervisor'], $d['unit']);
+        $inbox = Livewire::actingAs($d['admin'])->test(PersetujuanPengadaan::class)->assertCanSeeTableRecords([$order]);
+        $module = app(ModuleManager::class);
+        $module->save($d['admin'], ['work_orders' => false]);
+        $inbox->call('$refresh')->assertForbidden();
+        $this->get(PersetujuanPengadaan::getUrl())->assertForbidden();
+        $this->get(TicketResource::getUrl('view', ['record' => $ticket]))->assertNotFound();
+        $this->denied(fn () => $this->materials->decideProcurement($order, $d['admin'], $revision->id, 'supervisor', 'approved', 'Di modul yang sudah mati.'));
+        $this->denied(fn () => $this->materials->issue($secondLine, $d['staff'], 1));
+        $module->save($d['admin'], ['work_orders' => true, 'tickets' => false]);
+        $this->assertFalse($this->materials->procurementInbox($d['admin'])->exists());
+        $this->denied(fn () => $this->materials->cancelProcurement($order, $d['staff'], $revision->id, 'Modul induk dinonaktifkan.'));
+        $this->assertSame('supervisor_review', $order->fresh()->status);
+    }
+
+    public function test_publication_is_explicit_profile_fails_closed_and_new_versions_do_not_change_existing_tickets(): void
+    {
+        $d = $this->fixture(false);
+        $service = app(WorkOrderWorkflowService::class);
+        $legacy = $this->open($d['reporter']);
+        $this->assertNull($legacy->procurement_workflow_id);
+        $d['workflow']->update(['steps' => array_reverse($d['steps'])]);
+        $this->denied(fn () => $service->publish($d['workflow'], $d['admin']));
+        $d['workflow']->update(['purchase_manager_title_id' => null, 'steps' => $d['steps']]);
+        $this->denied(fn () => $service->publish($d['workflow'], $d['admin']));
+        $this->assertSame('draft', $d['workflow']->fresh()->status);
+
+        // Simulate a malformed imported snapshot to verify the runtime also fails closed.
+        $d['workflow']->forceFill(['status' => 'published', 'published_at' => now()])->save();
+        $broken = $this->open($d['reporter']);
+        $this->assertSame($d['workflow']->id, $broken->procurement_workflow_id);
+        foreach (['supervisor', 'manager'] as $role) {
+            $service->decide($service->next($broken, 'start'), $d[$role], true, 'Tahap awal tercatat.');
+        }
+        $this->denied(fn () => app(TicketMaintenanceService::class)->approve($broken, $d['staff'], $d['team']->id));
+        $this->denied(fn () => $this->materials->addRequirement($broken, $d['team'], 'Panel', 'lembar', 1));
+
+        $next = $d['workflow']->replicate(['published_at'])->fill([
+            'status' => 'draft', 'version' => 2, 'purchase_manager_title_id' => $d['titles']['manager']->id,
+        ]);
+        $next->save();
+        $this->grant($d['supervisor'], $d['titles']['manager'], $d['unit']);
+        $service->publish($next, $d['admin']);
+        $valid = $this->open($d['reporter']);
+        $service->decide($service->next($valid, 'start'), $d['supervisor'], true, 'Tahap pertama disetujui.');
+        $this->denied(fn () => $service->decide($service->next($valid, 'start'), $d['supervisor'], true, 'Aktor tahap pertama sama.'));
+        $this->assertSame($next->id, $valid->procurement_workflow_id);
+        $this->assertSame($d['workflow']->id, $broken->fresh()->procurement_workflow_id);
+        $this->assertNull($legacy->fresh()->procurement_workflow_id);
+
+        $last = $next->replicate(['published_at'])->fill(['status' => 'draft', 'version' => 3, 'material_procurement_v4' => false]);
+        $last->save();
+        $service->publish($last, $d['admin']);
+        $this->assertNull($this->open($d['reporter'])->procurement_workflow_id);
+        $this->assertSame($next->id, $valid->fresh()->procurement_workflow_id);
+    }
+}

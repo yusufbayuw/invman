@@ -11,6 +11,7 @@ use App\Models\G003M006Room;
 use App\Models\G004M008Activity;
 use App\Models\G005M019VehicleReservation;
 use App\Models\G008M017Vehicle;
+use App\Models\LoanEvent;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
@@ -134,6 +135,50 @@ class QuickLoanRequestTest extends TestCase
             ->assertHasNoFormErrors();
 
         $this->assertSame($room->id, G004M008Activity::query()->sole()->room_reservation()->sole()->g003_m006_room_id);
+    }
+
+    public function test_facility_quick_request_requires_a_borrower_and_audits_the_submission(): void
+    {
+        $borrower = $this->requester();
+        $actorUnit = G001M001Unit::query()->create(['name' => 'Unit Fasilitas']);
+        $actor = User::factory()->create(['g001_m001_unit_id' => $actorUnit->id]);
+        Role::query()->firstOrCreate(['name' => config('role.fasilitas'), 'guard_name' => 'web']);
+        $actor->assignRole(config('role.fasilitas'));
+        $room = G003M006Room::query()->create(['name' => 'Aula untuk kegiatan', 'is_borrowable' => true]);
+        $event = LoanEvent::query()->create([
+            'g001_m001_unit_id' => $borrower->g001_m001_unit_id,
+            'created_by' => $borrower->id,
+            'name' => 'Kegiatan unit pemohon',
+        ]);
+        $form = Livewire::withQueryParams(['type' => 'room'])->actingAs($actor)->test(PeminjamanCepat::class);
+
+        $form->fillForm(['asset_id' => $room->id, 'purpose' => 'Kegiatan ruang'])
+            ->call('submit')
+            ->assertHasFormErrors(['on_behalf_of' => 'required', 'override_reason' => 'required']);
+        $this->assertSame(0, G004M008Activity::query()->count());
+
+        $reason = 'Sarpras meminta bantuan untuk mencatat kebutuhan ruangan.';
+        $form->fillForm([
+            'on_behalf_of' => $borrower->id,
+            'override_reason' => $reason,
+            'activity_mode' => 'existing',
+            'existing_activity_id' => $event->id,
+            'asset_id' => $room->id,
+        ])->call('submit')->assertHasNoFormErrors();
+
+        $activity = G004M008Activity::query()->sole();
+        $this->assertSame($borrower->id, $activity->user_id);
+        $this->assertSame($borrower->g001_m001_unit_id, $activity->g001_m001_unit_id);
+        $this->assertSame($event->id, $activity->loan_event_id);
+        $this->assertSame(ReservationStatus::Submitted->value, $activity->status);
+        $this->assertDatabaseHas('operational_overrides', [
+            'entity_type' => 'loan',
+            'entity_id' => $activity->id,
+            'action' => 'submit_on_behalf',
+            'actor_id' => $actor->id,
+            'subject_user_id' => $borrower->id,
+            'reason' => $reason,
+        ]);
     }
 
     public function test_unavailable_asset_cannot_be_reserved_twice(): void

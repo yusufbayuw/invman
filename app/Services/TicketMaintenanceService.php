@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\G002M007Item;
 use App\Models\G002M015ItemInstance;
 use App\Models\G003M006Room;
 use App\Models\G008M017Vehicle;
@@ -84,7 +85,7 @@ class TicketMaintenanceService
                 $this->reject('Keputusan tidak mengizinkan pekerjaan perbaikan. Gunakan alur keputusan administratif.');
             }
             $technician = User::query()->find($technicianId);
-            if (! $technician || ! TicketTeamMember::qualifiesFor($locked, $technician)) {
+            if (! $technician || ! TicketTeamMember::qualifiesFor($locked, $technician, $authority)) {
                 $this->reject('Petugas tidak aktif atau berada di luar tim/pengelola tiket.');
             }
             $old = $locked->priority;
@@ -279,6 +280,9 @@ class TicketMaintenanceService
                 $this->reject('Hanya teknisi yang menerima tugas dapat mengirim hasil pekerjaan.');
             }
             app(WorkOrderMaterialsService::class)->assertAllIssued($locked);
+            if ($locked->procurement_workflow_id !== null && $locked->no_material_at && $clean !== []) {
+                $this->reject('Catatan hasil tidak dapat mencantumkan material setelah tim mengonfirmasi pekerjaan tanpa material.');
+            }
             app(WorkOrderHandlingService::class)->assertReadyForCompletion($locked);
             $case->forceFill([
                 'diagnosis' => trim($diagnosis), 'repair_actions' => trim($actions),
@@ -401,18 +405,18 @@ class TicketMaintenanceService
     private function restorePreviouslyDamagedAssets(Ticket $ticket): void
     {
         $safety = app(TicketAssetSafetyService::class);
-        foreach ($ticket->assets as $link) {
-            if ($safety->isBlocked($link->asset_type, $link->asset_id)) {
-                continue;
-            }
+        foreach ($ticket->assets()->orderBy('asset_type')->orderBy('asset_id')->get() as $link) {
             $model = match ($link->asset_type) {
+                'item' => G002M007Item::class,
                 'room' => G003M006Room::class,
                 'vehicle' => G008M017Vehicle::class,
                 'item_instance' => G002M015ItemInstance::class,
                 default => null,
             };
             $asset = $model ? $model::query()->lockForUpdate()->find($link->asset_id) : null;
-            if ($asset?->status !== 'perlu_perbaikan') {
+            if ($asset?->status !== 'perlu_perbaikan'
+                || ($asset instanceof G002M007Item && ! $asset->isBulk())
+                || $safety->isBlocked($link->asset_type, $link->asset_id, locked: true)) {
                 continue;
             }
             $values = [

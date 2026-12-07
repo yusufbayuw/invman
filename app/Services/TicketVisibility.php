@@ -18,7 +18,8 @@ class TicketVisibility
             return $query->whereRaw('1=0');
         }
         // Do not reinterpret historical advanced maintenance as simple.
-        if (! $modules->enabled('work_orders')) {
+        $workOrdersEnabled = $modules->enabled('work_orders');
+        if (! $workOrdersEnabled) {
             $query->where(fn (Builder $visible) => $visible->whereDoesntHave('maintenance')->orWhere('workflow_mode', 'simple'));
         }
         if ($user->isFacility()) {
@@ -28,7 +29,7 @@ class TicketVisibility
         $managementIds = $user->itemManagements()->pluck('g002_m003_item_management.id');
         $descendantIds = TicketTeamMember::descendantsOf($user);
 
-        return $query->where(function (Builder $visible) use ($user, $managementIds, $descendantIds): void {
+        return $query->where(function (Builder $visible) use ($user, $managementIds, $descendantIds, $workOrdersEnabled): void {
             $visible->where('reporter_id', $user->id)
                 ->orWhere('assigned_to', $user->id);
 
@@ -36,8 +37,12 @@ class TicketVisibility
                 $visible->orWhereIn('assigned_to', $descendantIds);
             }
 
-            $visible->orWhereHas('workOrderApprovals', fn (Builder $approvals) => $approvals
-                ->tap(fn (Builder $query) => app(WorkOrderWorkflowService::class)->scopeEligibleCandidates($query, $user)));
+            if ($workOrdersEnabled) {
+                $workflow = app(WorkOrderWorkflowService::class);
+                $visible->orWhereHas('workOrderApprovals', fn (Builder $approvals) =>
+                    $workflow->scopeEligibleCandidates($approvals, $user));
+                $visible->orWhere(fn (Builder $tickets) => $workflow->scopeClosingAuthority($tickets, $user));
+            }
 
             if ($managementIds->isNotEmpty()) {
                 $visible->orWhereIn('g002_m003_item_management_id', $managementIds);

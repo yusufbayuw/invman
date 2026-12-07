@@ -6,10 +6,21 @@ use App\Enums\ReservationStatus;
 use App\Models\G002M015ItemInstance;
 use App\Models\G005M009ItemReservation;
 use App\Models\G005M016ItemReservationDetail;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Validation\ValidationException;
 
 class ItemReservationAllocationService
 {
+    public function availableInstances(int $itemId): Builder
+    {
+        return G002M015ItemInstance::query()
+            ->where('g002_m007_item_id', $itemId)
+            ->where('is_borrowable', true)
+            ->where('is_available', true)
+            ->whereNotIn('id', app(TicketAssetSafetyService::class)->blockedItemInstanceIds($itemId))
+            ->orderBy('id');
+    }
+
     public function allocate(G005M009ItemReservation $reservation): void
     {
         if ($reservation->item?->isBulk()) {
@@ -58,13 +69,8 @@ class ItemReservationAllocationService
         $remaining = $required - $allocatedIds->count();
 
         if ($remaining > 0) {
-            $instances = G002M015ItemInstance::query()
-                ->where('g002_m007_item_id', $reservation->g002_m007_item_id)
-                ->where('is_borrowable', true)
-                ->where('is_available', true)
+            $instances = $this->availableInstances((int) $reservation->g002_m007_item_id)
                 ->whereNotIn('id', $allocatedIds)
-                ->whereNotIn('id', $safety->blockedItemInstanceIds((int) $reservation->g002_m007_item_id))
-                ->orderBy('id')
                 ->lockForUpdate()
                 ->limit($remaining)
                 ->get();
