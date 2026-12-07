@@ -285,6 +285,17 @@ class TicketResource extends Resource
                     Infolists\Components\TextEntry::make('maintenance.final_approved_at')->label('Pengesahan akhir')->dateTime()->placeholder('-'),
                     Infolists\Components\TextEntry::make('maintenance.asset_released_at')->label('Dinyatakan layak pakai')->dateTime()->placeholder('Belum'),
                 ])->columns(2)->collapsible(),
+            Infolists\Components\Section::make('Tindak Lanjut RKA')
+                ->visible(fn (Ticket $record) => $record->budgetBacklogEnabled()
+                    && (app(\App\Services\WorkOrderBacklogService::class)->source($record) !== null
+                        || $record->workOrderBacklogs()->exists()))
+                ->schema([
+                    Infolists\Components\TextEntry::make('rka_followup')->hiddenLabel()
+                        ->state(fn (Ticket $record) => $record->workOrderBacklogs()->whereIn('status', ['open', 'submitted', 'review_required'])->exists()
+                            ? 'Tindak lanjut dicatat terpisah dari status tiket. Petugas berwenang dapat membuka menu Backlog RKA.'
+                            : 'Periksa kebutuhan tindak lanjut dan anggaran; penutupan tanpa kelayakan tidak berarti masalah terselesaikan.')
+                        ->columnSpanFull(),
+                ]),
             Infolists\Components\Section::make('Pelaksanaan dan QC V4')
                 ->visible(fn (Ticket $record) => $record->executionQcEnabled())
                 ->schema([

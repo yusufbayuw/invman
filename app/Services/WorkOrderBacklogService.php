@@ -158,7 +158,7 @@ final class WorkOrderBacklogService
     private function planLocked(Ticket $ticket): bool
     {
         $plan = $ticket->handlingPlan()->first();
-        return (bool) ($plan && in_array($plan->decision, ['replace', 'not_repairable', 'defer'], true)
+        return (bool) ($ticket->status !== 'closed' && $plan && in_array($plan->decision, ['replace', 'not_repairable', 'defer'], true)
             && ($plan->acknowledged_at || $ticket->workOrderApprovals()->where('checkpoint', 'start')->where('status', 'approved')->exists()));
     }
 
@@ -173,8 +173,13 @@ final class WorkOrderBacklogService
         }
         $entry = $ticket->workOrderBacklogs()->where('source_key', $source['key'])->first();
 
-        return (! $entry || in_array($entry->status, ['open', 'superseded'], true))
+        return (! $entry || (in_array($entry->status, ['open', 'superseded'], true) && $entry->owner_id === (int) $actor->id))
             && ! ($source['kind'] === 'plan' && $this->planLocked($ticket));
+    }
+
+    public function canRead(Ticket $ticket, ?User $actor): bool
+    {
+        return $this->query($actor)->where('ticket_id', $ticket->id)->exists();
     }
 
     public function formData(Ticket $ticket): array
@@ -240,11 +245,6 @@ final class WorkOrderBacklogService
         if (! $consistent) {
             $this->reject('Status anggaran harus konsisten dengan estimasi, jumlah tersedia, dan referensi pemeriksaan manual.');
         }
-        if (in_array($availability, ['partial', 'unavailable', 'unknown'], true)
-            && (int) $clean['target_year'] <= (int) $clean['budget_year']) {
-            $this->reject('Anggaran belum memadai/terkonfirmasi: usulkan ke tahun berikutnya atau lebih lanjut.');
-        }
-
         return [
             'budget_year' => (int) $clean['budget_year'], 'availability' => $availability,
             'estimate_idr' => $estimate, 'available_idr' => $available, 'reference' => $reference ?: null,

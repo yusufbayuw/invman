@@ -97,6 +97,7 @@ class TicketMaintenanceService
                 'approval_notes' => $notes, 'responded_at' => now(),
                 ...$this->sla->deadlines($locked, $priority),
             ])->save();
+            app(WorkOrderBacklogService::class)->reconcileAfterChange($locked, $manager, 'Pekerjaan ditugaskan dan tenggat diperbarui.');
             $this->record($locked, $manager, $overrideReason !== null
                 ? 'maintenance_approval_overridden' : 'maintenance_approved', $old, $priority, $notes);
             if ($overrideReason !== null) {

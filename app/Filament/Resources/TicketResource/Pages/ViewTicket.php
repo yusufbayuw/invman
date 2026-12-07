@@ -174,6 +174,17 @@ class ViewTicket extends ViewRecord
                     );
                     Notification::make()->title('Keputusan penanganan tersimpan')->success()->send();
                 }),
+            Actions\Action::make('recordRkaBacklog')
+                ->label('Periksa RKA & Catat Tindak Lanjut')->icon('heroicon-o-document-currency-dollar')->color('warning')
+                ->visible(fn () => app(\App\Services\WorkOrderBacklogService::class)->mayRecord($this->getRecord(), auth()->user()))
+                ->fillForm(fn () => app(\App\Services\WorkOrderBacklogService::class)->formData($this->getRecord()))
+                ->form(\App\Filament\Support\WorkOrderBacklogForms::review())
+                ->modalDescription('Catat hasil pemeriksaan berdasarkan dokumen RKA yang sebenarnya. Usulan bukan persetujuan anggaran atau pengadaan. Penanggung jawab tercatat atas nama Anda.')
+                ->action(function (array $data): void {
+                    app(\App\Services\WorkOrderBacklogService::class)->record($this->getRecord(), auth()->user(),
+                        $data['source_key'], (int) $data['expected_version'], $data);
+                    Notification::make()->title('Pemeriksaan anggaran dan usulan tindak lanjut tercatat')->success()->send();
+                }),
             Actions\Action::make('acknowledgeNoRepair')
                 ->label('Ketahui Keputusan Tidak Diperbaiki')->icon('heroicon-o-information-circle')
                 ->color('warning')
