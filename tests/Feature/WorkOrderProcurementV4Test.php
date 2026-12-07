@@ -147,6 +147,10 @@ class WorkOrderProcurementV4Test extends TestCase
             ->assertHasNoTableActionErrors();
         $advance = \App\Models\WorkOrderCashEntry::query()->where('revision_id', $revision->id)->where('kind', 'advance')->sole();
         $key = $advance->submission_key;
+        // Even the descriptive field cannot be rewritten after recording the handover.
+        $this->denied(fn () => $advance->fresh()->update(['reference' => 'FORGED-ADV']));
+        $this->denied(fn () => $advance->fresh()->delete());
+        $this->assertSame('ADV-01', $advance->fresh()->reference);
         $this->denied(fn () => $cash->advance($order, $d['staff'], $revision->id, 1, 'ADV-02', (string) Str::uuid()));
         $this->denied(fn () => $cash->advance($order, $d['staff'], $revision->id, 1000000, 'ADV-01', $key));
         $this->denied(fn () => $this->materials->cancelProcurement($order, $d['staff'], $revision->id, 'Tidak boleh membatalkan dana tertunda.'));
@@ -162,6 +166,10 @@ class WorkOrderProcurementV4Test extends TestCase
         $this->denied(fn () => $cash->declareDone($order, $d['team'], $revision->id, 'Nota masih menunggu.'));
         $cash->decide($order, $d['staff'], $revision->id, $expense->id, 'staff', true, 'Nota dan jumlah pembelian cocok.');
         $cash->declareDone($order, $d['team'], $revision->id, 'Tidak ada material lain yang harus dibeli.');
+        $completion = \App\Models\WorkOrderCashCompletion::query()->where('revision_id', $revision->id)->sole();
+        $this->denied(fn () => $completion->fresh()->update(['notes' => 'Pernyataan dipalsukan.']));
+        $this->denied(fn () => $completion->fresh()->delete());
+        $this->assertSame('Tidak ada material lain yang harus dibeli.', $completion->fresh()->notes);
         $return = $cash->returnCash($order, $d['team'], $revision->id, $advance->id, 150000, 'RET-01', (string) Str::uuid());
         $this->assertSame(150000, $cash->summary($order, $d['staff'])->outstanding);
 
