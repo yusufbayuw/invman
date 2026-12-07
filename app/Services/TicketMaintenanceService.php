@@ -373,6 +373,7 @@ class TicketMaintenanceService
                 || $case->final_approved_at) {
                 $this->reject('Perlu persetujuan, hasil teknisi, dan verifikasi pelapor sebelum ditutup.');
             }
+            app(WorkOrderCashService::class)->assertTicketSettled($locked);
             if ($safe && $case->outcome !== 'complete') {
                 $this->reject('Perbaikan sementara/tidak dapat diperbaiki tidak boleh ditandai layak pakai.');
             }
@@ -444,6 +445,7 @@ class TicketMaintenanceService
             if ($case->asset_hold_at && ! $case->asset_released_at) {
                 $this->reject('Tiket dengan safety hold harus diselesaikan melalui pemeriksaan dan pengesahan kelayakan aset sebelum dapat dibatalkan.');
             }
+            app(WorkOrderCashService::class)->assertTicketSettled($locked);
             $locked->forceFill(['status' => 'cancelled'])->save();
             // Administrative cancellation is not a physical safety inspection.
             // Keep the existing hold until a separately verified repair releases it.

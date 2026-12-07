@@ -54,6 +54,11 @@ class Ticket extends Model
         return $this->belongsTo(WorkOrderWorkflow::class, 'procurement_workflow_id');
     }
 
+    public function cashSettlementEnabled(): bool
+    {
+        return $this->procurement_workflow_id !== null && (bool) $this->procurementWorkflow?->cash_settlement_v4;
+    }
+
     public function procurementTitles(): ?array
     {
         $workflow = $this->procurementWorkflow;

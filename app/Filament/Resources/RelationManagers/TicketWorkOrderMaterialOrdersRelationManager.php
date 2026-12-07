@@ -9,6 +9,9 @@ use App\Models\WorkOrderMaterialReceipt;
 use App\Models\WorkOrderProcurementDecision;
 use App\Models\WorkOrderProcurementRevision;
 use App\Services\WorkOrderMaterialsService;
+use App\Services\WorkOrderCashService;
+use App\Models\WorkOrderCashEntry;
+use Illuminate\Support\Str;
 use Filament\Forms;
 use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
@@ -71,6 +74,55 @@ class TicketWorkOrderMaterialOrdersRelationManager extends RelationManager
             ? 'Barang lolos QC' : 'QC selesai · ada barang ditolak';
     }
 
+    private function mayCash(WorkOrderMaterialOrder $record, string $role, bool $write = true): bool
+    {
+        $ticket = $this->getOwnerRecord();
+        return in_array($record->status, ['approved', 'ordered'], true) && $record->currentRevision !== null
+            && app(WorkOrderMaterialsService::class)->mayUseCash($ticket, auth()->user(), $role)
+            && (! $write || ($ticket->maintenance?->accepted_at
+                && in_array($ticket->status, ['in_progress', 'waiting_parts', 'resolved'], true)));
+    }
+
+    private function mayReadCash(WorkOrderMaterialOrder $record): bool
+    {
+        return $this->mayCash($record, 'staff', false) || $this->mayCash($record, 'team', false);
+    }
+
+    private function cashOptions(WorkOrderMaterialOrder $record, array $kinds, ?string $status = null, ?int $custodian = null): array
+    {
+        if (! $this->mayReadCash($record)) {
+            return [];
+        }
+        return app(WorkOrderCashService::class)->entries($record, auth()->user())
+            ->filter(fn (WorkOrderCashEntry $entry) => in_array($entry->kind, $kinds, true)
+                && ($status === null || $entry->status === $status)
+                && ($custodian === null || $entry->custodian_id === $custodian))
+            ->mapWithKeys(fn (WorkOrderCashEntry $entry) => [
+                $entry->id => '#'.$entry->id.' · '.$entry->reference.' · Rp '.number_format($entry->amount, 0, ',', '.').' · '.$entry->status,
+            ])->all();
+    }
+
+    private function cashForm(WorkOrderMaterialOrder $record): array
+    {
+        return $this->revisionForm($record) + ['submission_key' => (string) Str::uuid()];
+    }
+
+    private function cashSummary(WorkOrderMaterialOrder $record): string
+    {
+        if (! $this->mayReadCash($record)) {
+            return '-';
+        }
+        $balance = app(WorkOrderCashService::class)->summary($record, auth()->user());
+        if (! $balance) {
+            return '-';
+        }
+        $labels = [
+            'settled' => 'Selesai', 'outstanding' => 'Uang sisa belum diterima',
+            'pending_confirmation' => 'Menunggu konfirmasi', 'awaiting_purchase_completion' => 'Belanja belum dinyatakan selesai',
+        ];
+        return ($labels[$balance->status] ?? $balance->status).' · Sisa Rp '.number_format($balance->outstanding, 0, ',', '.');
+    }
+
     public function table(Table $table): Table
     {
         return $table->description(
@@ -92,6 +144,9 @@ class TicketWorkOrderMaterialOrdersRelationManager extends RelationManager
             Tables\Columns\TextColumn::make('currentRevision.version')->label('Versi')->visible(fn () => $this->v4())->placeholder('-'),
             Tables\Columns\TextColumn::make('currentRevision.estimate_idr')->label('Estimasi (Rp)')
                 ->visible(fn () => $this->v4() && $this->mayManage())->placeholder('-'),
+            Tables\Columns\TextColumn::make('cash_state')->label('Pertanggungjawaban Kas')
+                ->visible(fn () => $this->getOwnerRecord()->cashSettlementEnabled())
+                ->getStateUsing(fn (WorkOrderMaterialOrder $record) => $this->cashSummary($record))->wrap(),
             Tables\Columns\TextColumn::make('vendor_name')->label('Pemasok')->placeholder('-'),
             Tables\Columns\TextColumn::make('order_reference')->label('Referensi')->placeholder('-'),
             Tables\Columns\TextColumn::make('receipts_count')->counts('receipts')->label('Kiriman'),
@@ -205,6 +260,119 @@ class TicketWorkOrderMaterialOrdersRelationManager extends RelationManager
                                 $decision->decided_at->format('Y-m-d H:i:s T').' · '.$decision->reason)->implode("\n"))
                         ->implode("\n\n"),
                 ]),
+            Tables\Actions\ActionGroup::make([
+                Tables\Actions\Action::make('cash_advance')->label('Serahkan Uang Belanja')
+                    ->icon('heroicon-o-banknotes')
+                    ->visible(fn (WorkOrderMaterialOrder $record) => $this->mayCash($record, 'staff') && $this->getOwnerRecord()->status !== 'resolved')
+                    ->fillForm(fn (WorkOrderMaterialOrder $record) => $this->cashForm($record))
+                    ->form([
+                        Forms\Components\Hidden::make('revision_id')->required(),
+                        Forms\Components\Hidden::make('submission_key')->required(),
+                        Forms\Components\TextInput::make('amount')->label('Nominal yang diserahkan (Rp)')->required()->regex('/^[1-9][0-9]{0,11}$/D'),
+                        Forms\Components\TextInput::make('reference')->label('Referensi serah terima')->required()->minLength(3)->maxLength(200),
+                    ])
+                    ->modalDescription('Catat serah terima nyata. Petugas yang ditugaskan harus mengonfirmasi penerimaan.')
+                    ->action(fn (WorkOrderMaterialOrder $record, array $data) => app(WorkOrderCashService::class)->advance(
+                        $record, auth()->user(), (int) $data['revision_id'], $data['amount'], $data['reference'], $data['submission_key'])),
+                Tables\Actions\Action::make('cash_acknowledge')->label('Konfirmasi Uang Diterima')
+                    ->visible(fn (WorkOrderMaterialOrder $record) => $this->mayCash($record, 'team')
+                        && $this->cashOptions($record, ['advance'], 'pending', auth()->id()) !== [])
+                    ->fillForm(fn (WorkOrderMaterialOrder $record) => $this->revisionForm($record))
+                    ->form([
+                        Forms\Components\Hidden::make('revision_id')->required(),
+                        Forms\Components\Select::make('entry_id')->label('Serah terima')->required()
+                            ->options(fn (WorkOrderMaterialOrder $record) => $this->cashOptions($record, ['advance'], 'pending', auth()->id())),
+                        Forms\Components\Radio::make('decision')->label('Keputusan')->options(['confirmed' => 'Uang diterima sesuai nominal', 'rejected' => 'Uang belum diterima / tidak sesuai'])->required(),
+                        Forms\Components\Textarea::make('reason')->label('Catatan')->required()->minLength(5)->maxLength(2000),
+                    ])
+                    ->action(fn (WorkOrderMaterialOrder $record, array $data) => app(WorkOrderCashService::class)->decide(
+                        $record, auth()->user(), (int) $data['revision_id'], (int) $data['entry_id'], 'team', $data['decision'] === 'confirmed', $data['reason'])),
+                Tables\Actions\Action::make('cash_expense')->label('Catat Belanja dan Unggah Nota')
+                    ->icon('heroicon-o-receipt-percent')
+                    ->visible(fn (WorkOrderMaterialOrder $record) => $record->status === 'ordered' && $this->mayCash($record, 'team')
+                        && $this->cashOptions($record, ['advance'], 'confirmed', auth()->id()) !== [])
+                    ->fillForm(fn (WorkOrderMaterialOrder $record) => $this->cashForm($record) + ['vendor' => $record->vendor_name])
+                    ->form([
+                        Forms\Components\Hidden::make('revision_id')->required(),
+                        Forms\Components\Hidden::make('submission_key')->required(),
+                        Forms\Components\Select::make('advance_id')->label('Sumber uang belanja')->required()
+                            ->options(fn (WorkOrderMaterialOrder $record) => $this->cashOptions($record, ['advance'], 'confirmed', auth()->id())),
+                        Forms\Components\TextInput::make('amount')->label('Realisasi belanja (Rp)')->required()->regex('/^[1-9][0-9]{0,11}$/D'),
+                        Forms\Components\TextInput::make('quantity')->label('Jumlah material yang dibeli')->required()->numeric()->gt(0),
+                        Forms\Components\TextInput::make('vendor')->label('Pemasok')->required()->minLength(2)->maxLength(200),
+                        Forms\Components\TextInput::make('invoice')->label('Nomor nota')->required()->minLength(3)->maxLength(200),
+                        Forms\Components\FileUpload::make('invoice_file')->label('Bukti pembayaran (JPG, PNG, PDF)')
+                            ->storeFiles(false)->maxSize(5120)->acceptedFileTypes(['image/jpeg', 'image/png', 'application/pdf'])->required(),
+                    ])
+                    ->action(fn (WorkOrderMaterialOrder $record, array $data) => app(WorkOrderCashService::class)->expense(
+                        $record, auth()->user(), (int) $data['revision_id'], (int) $data['advance_id'], $data['amount'],
+                        $data['quantity'], $data['vendor'], $data['invoice'], $data['invoice_file'], $data['submission_key'])),
+                Tables\Actions\Action::make('cash_return')->label('Catat Pengembalian Uang')
+                    ->visible(fn (WorkOrderMaterialOrder $record) => $this->mayCash($record, 'team')
+                        && $this->cashOptions($record, ['advance'], 'confirmed', auth()->id()) !== [])
+                    ->fillForm(fn (WorkOrderMaterialOrder $record) => $this->cashForm($record))
+                    ->form([
+                        Forms\Components\Hidden::make('revision_id')->required(),
+                        Forms\Components\Hidden::make('submission_key')->required(),
+                        Forms\Components\Select::make('advance_id')->label('Sumber uang')->required()
+                            ->options(fn (WorkOrderMaterialOrder $record) => $this->cashOptions($record, ['advance'], 'confirmed', auth()->id())),
+                        Forms\Components\TextInput::make('amount')->label('Uang dikembalikan (Rp)')->required()->regex('/^[1-9][0-9]{0,11}$/D'),
+                        Forms\Components\TextInput::make('reference')->label('Referensi pengembalian')->required()->minLength(3)->maxLength(200),
+                    ])
+                    ->action(fn (WorkOrderMaterialOrder $record, array $data) => app(WorkOrderCashService::class)->returnCash(
+                        $record, auth()->user(), (int) $data['revision_id'], (int) $data['advance_id'], $data['amount'], $data['reference'], $data['submission_key'])),
+                Tables\Actions\Action::make('cash_verify')->label('Verifikasi Nota / Terima Uang Sisa')
+                    ->icon('heroicon-o-clipboard-document-check')
+                    ->visible(fn (WorkOrderMaterialOrder $record) => $this->mayCash($record, 'staff')
+                        && $this->cashOptions($record, ['spend', 'return'], 'pending') !== [])
+                    ->fillForm(fn (WorkOrderMaterialOrder $record) => $this->revisionForm($record))
+                    ->form([
+                        Forms\Components\Hidden::make('revision_id')->required(),
+                        Forms\Components\Select::make('entry_id')->label('Transaksi')->required()
+                            ->options(fn (WorkOrderMaterialOrder $record) => $this->cashOptions($record, ['spend', 'return'], 'pending')),
+                        Forms\Components\Radio::make('decision')->label('Keputusan')->options(['confirmed' => 'Nota sesuai / uang diterima', 'rejected' => 'Tolak dengan alasan'])->required(),
+                        Forms\Components\Textarea::make('reason')->label('Catatan verifikasi')->required()->minLength(5)->maxLength(2000),
+                    ])
+                    ->modalDescription('Periksa bukti dan spesifikasi material, atau pastikan uang sisa benar-benar diterima sebelum mengonfirmasi.')
+                    ->action(fn (WorkOrderMaterialOrder $record, array $data) => app(WorkOrderCashService::class)->decide(
+                        $record, auth()->user(), (int) $data['revision_id'], (int) $data['entry_id'], 'staff', $data['decision'] === 'confirmed', $data['reason'])),
+                Tables\Actions\Action::make('cash_purchasing_done')->label('Belanja Sudah Selesai')
+                    ->visible(fn (WorkOrderMaterialOrder $record) => $record->status === 'ordered' && $this->mayCash($record, 'team'))
+                    ->fillForm(fn (WorkOrderMaterialOrder $record) => $this->revisionForm($record))
+                    ->form([
+                        Forms\Components\Hidden::make('revision_id')->required(),
+                        Forms\Components\Textarea::make('notes')->label('Pernyataan tidak ada belanja lanjutan')->required()->minLength(5)->maxLength(2000),
+                    ])
+                    ->action(fn (WorkOrderMaterialOrder $record, array $data) => app(WorkOrderCashService::class)->declareDone(
+                        $record, auth()->user(), (int) $data['revision_id'], $data['notes'])),
+                Tables\Actions\Action::make('cash_history')->label('Riwayat dan Saldo Kas')
+                    ->visible(fn (WorkOrderMaterialOrder $record) => $this->mayReadCash($record))
+                    ->modalSubmitAction(false)
+                    ->form([Forms\Components\Textarea::make('history')->label('Rincian transaksi')->rows(14)->disabled()->dehydrated(false)])
+                    ->fillForm(function (WorkOrderMaterialOrder $record): array {
+                        $cash = app(WorkOrderCashService::class);
+                        $b = $cash->summary($record, auth()->user());
+                        $rp = fn (int $n) => 'Rp '.number_format($n, 0, ',', '.');
+                        $history = $cash->entries($record, auth()->user())->map(fn (WorkOrderCashEntry $entry) =>
+                            '#'.$entry->id.' · '.$entry->kind.' · '.$rp($entry->amount).' · '.$entry->reference.' · '.$entry->status.
+                            ' · Pemegang #'.$entry->custodian_id.' · '.$entry->recorded_at->format('Y-m-d H:i').
+                            ($entry->decided_by ? ' · Konfirmasi #'.$entry->decided_by.' · '.$entry->decision_note : ''))->implode("\n");
+                        return ['history' => 'Plafon '.$rp($b->approvedCap)."\n".'Uang diterima '.$rp($b->disbursed).
+                            ' · Belanja terverifikasi '.$rp($b->verifiedSpend).' · Kembali '.$rp($b->confirmedReturns).
+                            "\n".'Sisa '.$rp($b->outstanding).' · Menunggu penerimaan '.$rp($b->pendingAdvance).
+                            ' · Nota tertunda '.$rp($b->pendingSpend).' · Pengembalian tertunda '.$rp($b->pendingReturn).
+                            "\n\n".$history];
+                    }),
+                Tables\Actions\Action::make('cash_download_invoice')->label('Unduh Nota')
+                    ->visible(fn (WorkOrderMaterialOrder $record) => $this->mayReadCash($record) && $this->cashOptions($record, ['spend']) !== [])
+                    ->form([
+                        Forms\Components\Select::make('entry_id')->label('Nota')->required()
+                            ->options(fn (WorkOrderMaterialOrder $record) => $this->cashOptions($record, ['spend'])),
+                    ])
+                    ->action(fn (WorkOrderMaterialOrder $record, array $data) => app(WorkOrderCashService::class)->download(
+                        $record, auth()->user(), (int) $data['entry_id'])),
+            ])->label('Kas Belanja')->icon('heroicon-o-banknotes')
+                ->visible(fn (WorkOrderMaterialOrder $record) => $this->mayReadCash($record)),
             Tables\Actions\Action::make('receive')->label('Terima Barang')
                 ->icon('heroicon-o-inbox-arrow-down')->color('info')
                 ->visible(fn (WorkOrderMaterialOrder $record): bool => $this->mayManage()
