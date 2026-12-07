@@ -141,8 +141,12 @@ class WorkOrderProcurementV4Test extends TestCase
         }
         $this->denied(fn () => $this->materials->placeProcurementOrder($order, $d['staff'], $revision->id, 'Toko Panel', 'PO-01', 1000000));
         $this->denied(fn () => $cash->advance($order, $d['team'], $revision->id, 1000000, 'ADV-01', (string) Str::uuid()));
-        $key = (string) Str::uuid();
-        $advance = $cash->advance($order, $d['staff'], $revision->id, 1000000, 'ADV-01', $key);
+        $params = ['ownerRecord' => $ticket, 'pageClass' => ViewTicket::class];
+        Livewire::actingAs($d['staff'])->test(TicketWorkOrderMaterialOrdersRelationManager::class, $params)
+            ->callTableAction('cash_advance', $order->getKey(), ['amount' => '1000000', 'reference' => 'ADV-01'])
+            ->assertHasNoTableActionErrors();
+        $advance = \App\Models\WorkOrderCashEntry::query()->where('revision_id', $revision->id)->where('kind', 'advance')->sole();
+        $key = $advance->submission_key;
         $this->denied(fn () => $cash->advance($order, $d['staff'], $revision->id, 1, 'ADV-02', (string) Str::uuid()));
         $this->denied(fn () => $cash->advance($order, $d['staff'], $revision->id, 1000000, 'ADV-01', $key));
         $this->denied(fn () => $this->materials->cancelProcurement($order, $d['staff'], $revision->id, 'Tidak boleh membatalkan dana tertunda.'));

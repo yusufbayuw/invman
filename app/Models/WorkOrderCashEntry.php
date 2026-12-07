@@ -12,6 +12,8 @@ class WorkOrderCashEntry extends Model
     protected $hidden = ['evidence_path', 'invoice_key', 'evidence_sha256'];
     protected $casts = [
         'amount' => 'integer', 'quantity' => 'decimal:3',
+        'revision_id' => 'integer', 'advance_id' => 'integer', 'actor_id' => 'integer',
+        'custodian_id' => 'integer', 'decided_by' => 'integer',
         'recorded_at' => 'datetime', 'decided_at' => 'datetime',
     ];
 

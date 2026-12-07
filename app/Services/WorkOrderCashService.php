@@ -155,8 +155,9 @@ final class WorkOrderCashService
         try {
             return DB::transaction(function () use ($order, $team, $revisionId, $advanceId, $amount, $qty, $vendor, $invoice, $invoiceKey, $file, $key, &$path) {
                 [$ticket, , $locked, $revision, $actor] = $this->context($order, $team, $revisionId, 'team');
-                if ($locked->status !== 'ordered' || $this->done($revision, true)) {
-                    $this->reject('Pembelian harus dicatat sesuai persetujuan dan belum dinyatakan selesai.');
+                if ($locked->status !== 'ordered' || $this->done($revision, true)
+                    || mb_strtolower($vendor) !== mb_strtolower((string) $locked->vendor_name)) {
+                    $this->reject('Pembelian harus dicatat pada pemasok yang sesuai dan belum dinyatakan selesai.');
                 }
                 $rows = $this->rows($revision, true);
                 $this->assertMovement($revision, $rows, $actor, $advanceId, $amount);
@@ -326,6 +327,11 @@ final class WorkOrderCashService
             if ($order->status !== 'ordered' || ! $revision) {
                 $this->reject('Pengadaan belum selesai; selesaikan atau batalkan dengan sah.');
             }
+            $receipts = $order->receipts()->lockForUpdate()->get();
+            if ($receipts->contains(fn ($receipt) => ! $receipt->inspected_at)
+                || (int) $receipts->sum(fn ($receipt) => $this->milli($receipt->quantity)) !== $this->milli($order->quantity)) {
+                $this->reject('Penerimaan dan QC seluruh kiriman harus tercatat sebelum penutupan.');
+            }
             $rows = $this->rows($revision, true);
             $balance = $this->project($revision, $rows, $this->done($revision, true));
             if (! $balance->isSettled() || $balance->verifiedSpend < 1
@@ -337,9 +343,12 @@ final class WorkOrderCashService
 
     private function readableRevision(WorkOrderMaterialOrder $order, User $actor): ?WorkOrderProcurementRevision
     {
+        $order = WorkOrderMaterialOrder::query()->findOrFail($order->id);
         $ticket = $order->ticket()->first();
+        $actor = User::query()->find($actor->id);
         $materials = app(WorkOrderMaterialsService::class);
-        if (! $ticket || (! $materials->mayUseCash($ticket, $actor, 'staff') && ! $materials->mayUseCash($ticket, $actor, 'team'))) {
+        if (! $ticket || ! $actor || ! in_array($order->status, ['approved', 'ordered'], true)
+            || (! $materials->mayUseCash($ticket, $actor, 'staff') && ! $materials->mayUseCash($ticket, $actor, 'team'))) {
             $this->reject('Tidak berwenang membaca pertanggungjawaban kas.');
         }
 
