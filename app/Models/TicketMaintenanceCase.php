@@ -19,6 +19,7 @@ class TicketMaintenanceCase extends Model
         'accepted_at' => 'datetime',
         'work_finished_at' => 'datetime',
         'verified_at' => 'datetime',
+        'execution_acknowledged_at' => 'datetime',
         'final_approved_at' => 'datetime',
         'asset_hold_at' => 'datetime',
         'asset_released_at' => 'datetime',

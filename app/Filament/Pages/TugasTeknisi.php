@@ -210,17 +210,34 @@ class TugasTeknisi extends Page implements HasTable
                         app(TicketMaintenanceService::class)->waiting($record, auth()->user(), false, $data['reason']);
                         Notification::make()->title('Pekerjaan dilanjutkan')->success()->send();
                     }),
+                Tables\Actions\Action::make('execution_progress')
+                    ->label('Catat Progres')->icon('heroicon-o-chart-bar')
+                    ->visible(fn (Ticket $record) => app(\App\Services\WorkOrderExecutionService::class)->mayWork($record, auth()->user()))
+                    ->fillForm(fn (Ticket $record) => [
+                        'execution_version' => app(\App\Services\WorkOrderExecutionService::class)->version($record),
+                        'submission_key' => (string) \Illuminate\Support\Str::uuid(),
+                    ])
+                    ->form(TicketWorkForms::progress())
+                    ->action(function (Ticket $record, array $data): void {
+                        app(\App\Services\WorkOrderExecutionService::class)->progress($record, auth()->user(),
+                            (int) $data['execution_version'], $data['percent'], $data['notes'], $data['submission_key']);
+                        Notification::make()->title('Progres tercatat')->success()->send();
+                    }),
                 Tables\Actions\Action::make('finish')
                     ->label('Catat Hasil')->icon('heroicon-o-clipboard-document-check')
                     ->color('success')->button()->size('sm')
-                    ->visible(fn (Ticket $record): bool => static::mayWork($record) && $record->status === 'in_progress')
-                    ->form(TicketWorkForms::finish())
+                    ->visible(fn (Ticket $record): bool => static::mayWork($record)
+                        && ($record->status === 'in_progress' || $record->executionQcEnabled()))
+                    ->form(fn (Ticket $record) => TicketWorkForms::finishFor($record))
                     ->action(function (Ticket $record, array $data): void {
                         app(TicketMaintenanceService::class)->finish(
                             $record, auth()->user(), $data['diagnosis'], $data['actions'],
                             $data['materials'] ?? [], $data['outcome'],
+                            expectedExecutionVersion: isset($data['execution_version']) ? (int) $data['execution_version'] : null,
+                            evidencePaths: $data['files'] ?? [],
                         );
-                        Notification::make()->title('Hasil pekerjaan dikirim untuk verifikasi pelapor')->success()->send();
+                        Notification::make()->title($record->executionQcEnabled()
+                            ? 'Hasil menunggu QC staf' : 'Hasil pekerjaan dikirim untuk verifikasi pelapor')->success()->send();
                     }),
                 Tables\Actions\Action::make('detail')
                     ->label('Detail Tiket')->icon('heroicon-o-arrow-top-right-on-square')

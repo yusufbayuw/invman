@@ -134,7 +134,7 @@ final class WorkOrderRevisionService
                     throw ValidationException::withMessages(['revision' => 'Teknisi tidak boleh mengubah laporan pelapor.']);
                 }
                 $before = $case->only(['diagnosis', 'repair_actions', 'materials', 'outcome', 'work_finished_at', 'verified_by', 'verified_at']);
-                $case->forceFill(['work_finished_at' => null, 'verified_by' => null, 'verified_at' => null])->save();
+                $case->forceFill(['work_finished_at' => null, 'verified_by' => null, 'verified_at' => null, 'execution_acknowledged_at' => null])->save();
                 $locked->forceFill(['status' => 'in_progress', 'resolved_at' => null])->save();
                 $after = ['status' => 'in_progress', 'requires_new_result_and_verification' => true];
             }

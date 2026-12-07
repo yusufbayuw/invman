@@ -44,7 +44,7 @@ class WorkOrderProcurementV4Test extends TestCase
         Filament::setCurrentPanel(Filament::getPanel('admin'));
     }
 
-    private function fixture(bool $publish = true, bool $cash = false): array
+    private function fixture(bool $publish = true, bool $cash = false, bool $execution = false): array
     {
         $unit = G001M001Unit::query()->create(['name' => 'Unit Material']);
         $reporter = User::factory()->create(['g001_m001_unit_id' => $unit->id]);
@@ -72,7 +72,7 @@ class WorkOrderProcurementV4Test extends TestCase
         }
         $workflow = WorkOrderWorkflow::query()->create([
             'g001_m001_unit_id' => $unit->id, 'created_by' => $admin->id, 'version' => 1, 'status' => 'draft',
-            'assign_job_title_id' => $titles['staff']->id, 'material_procurement_v4' => true, 'cash_settlement_v4' => $cash,
+            'assign_job_title_id' => $titles['staff']->id, 'material_procurement_v4' => true, 'cash_settlement_v4' => $cash, 'execution_qc_v4' => $execution,
             'purchase_supervisor_title_id' => $titles['supervisor']->id, 'purchase_manager_title_id' => $titles['manager']->id,
             'steps' => $steps,
         ]);
@@ -122,6 +122,135 @@ class WorkOrderProcurementV4Test extends TestCase
         } catch (ValidationException $exception) {
             $this->assertNotEmpty($exception->errors());
         }
+    }
+
+    private function executionProof(User $actor, int $width): string
+    {
+        $file = \Illuminate\Http\UploadedFile::fake()->image('hasil.png', $width, 40);
+
+        return $file->storeAs(\App\Services\WorkOrderExecutionService::evidenceDirectory($actor),
+            (string) Str::uuid().'.png', ['disk' => 'local', 'visibility' => 'private']);
+    }
+
+    public function test_execution_v4_preserves_rework_versions_and_requires_distinct_physical_qc_and_awareness(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $d = $this->fixture(cash: true, execution: true);
+        $ticket = $this->start($d);
+        $this->assertTrue($ticket->executionQcEnabled());
+        $execution = app(\App\Services\WorkOrderExecutionService::class);
+        $maintenance = app(TicketMaintenanceService::class);
+        $line = $this->materials->addRequirement($ticket, $d['team'], 'Panel', 'lembar', 4);
+        $this->materials->allocateStock($line, $d['staff'], 4, 'Gudang fisik A');
+        $this->materials->issue($line, $d['staff'], 4);
+
+        $params = ['ownerRecord' => $ticket, 'pageClass' => ViewTicket::class];
+        Livewire::actingAs($d['team'])->test(TicketWorkOrderMaterialsRelationManager::class, $params)
+            ->callTableAction('execution_material_use', $line->getKey(), ['quantity' => '3', 'notes' => 'Tiga panel dipasang.'])
+            ->assertHasNoTableActionErrors();
+        $returned = $execution->recordMaterial($line, $d['team'], 0, 'return', 1, 'Satu panel tidak digunakan.', 'Gudang fisik A', (string) Str::uuid());
+        $this->assertSame('pending', $returned->status);
+        $this->assertSame('1.000', $execution->materialSummary($line->fresh())['unaccounted']);
+        $this->denied(fn () => $execution->recordMaterial($line, $d['team'], 0, 'use', 1, 'Melebihi saldo material.', null, (string) Str::uuid()));
+        $this->denied(fn () => $execution->decideReturn($line, $d['team'], $returned->id, true, 'Tidak dapat menerima sendiri.'));
+        $proof1 = $this->executionProof($d['team'], 41);
+        $this->denied(fn () => $maintenance->finish($ticket, $d['team'], 'Panel rusak.', 'Tiga panel diganti.', [], 'complete',
+            expectedExecutionVersion: 0, evidencePaths: [$proof1]));
+        $execution->decideReturn($line, $d['staff'], $returned->id, true, 'Satu panel sudah diterima kembali.');
+        $this->assertSame('0.000', $execution->materialSummary($line->fresh())['unaccounted']);
+        $this->assertSame('1.000', $execution->materialSummary($line->fresh())['returned']);
+
+        $execution->progress($ticket, $d['team'], 0, 70, 'Pemasangan tahap akhir.', (string) Str::uuid());
+        $this->denied(fn () => $execution->progress($ticket, $d['team'], 0, 60, 'Progres tidak boleh mundur.', (string) Str::uuid()));
+        $this->denied(fn () => $maintenance->finish($ticket, $d['team'], 'Panel rusak.', 'Tiga panel diganti.', [], 'complete'));
+        $this->denied(fn () => $maintenance->finish($ticket, $d['team'], 'Panel rusak.', 'Tiga panel diganti.', [], 'complete',
+            expectedExecutionVersion: 0, evidencePaths: []));
+        $maintenance->finish($ticket, $d['team'], 'Panel rusak.', 'Tiga panel diganti.', [], 'complete',
+            expectedExecutionVersion: 0, evidencePaths: [$proof1]);
+        $r1 = $ticket->executionResults()->sole();
+        $this->assertSame(1, $r1->version);
+        $this->assertSame('3.000', $r1->material_snapshot[0]['used']);
+        $this->denied(fn () => $maintenance->verify($ticket, $d['reporter'], true));
+        $this->denied(fn () => $execution->decide($ticket, $d['reporter'], $r1->id, 'reporter', true, 'QC staf belum dilakukan.'));
+        $this->denied(fn () => $execution->decide($ticket, $d['team'], $r1->id, 'staff', true, 'PIC bukan pemeriksa.'));
+        $execution->decide($ticket, $d['staff'], $r1->id, 'staff', false, 'Finishing belum rapi.');
+        $this->assertSame('in_progress', $ticket->fresh()->status);
+        $this->assertNull($ticket->fresh()->maintenance->work_finished_at);
+        $this->denied(fn () => $execution->progress($ticket, $d['team'], 0, 90, 'Versi lama tidak berlaku.', (string) Str::uuid()));
+        $execution->progress($ticket, $d['team'], 1, 25, 'Mulai koreksi finishing.', (string) Str::uuid());
+        $this->denied(fn () => $maintenance->finish($ticket, $d['team'], 'Finishing kurang.', 'Finishing dikoreksi.', [], 'complete',
+            expectedExecutionVersion: 1, evidencePaths: [$proof1]));
+        $proof2 = $this->executionProof($d['team'], 42);
+        $maintenance->finish($ticket, $d['team'], 'Finishing kurang.', 'Finishing dikoreksi.', [], 'complete',
+            expectedExecutionVersion: 1, evidencePaths: [$proof2]);
+        $r2 = $ticket->executionResults()->orderByDesc('version')->firstOrFail();
+        $this->denied(fn () => $execution->decide($ticket, $d['staff'], $r1->id, 'staff', true, 'Versi lama tidak berlaku.'));
+        $execution->decide($ticket, $d['staff'], $r2->id, 'staff', true, 'Pemeriksaan fisik sesuai.');
+        $execution->decide($ticket, $d['reporter'], $r2->id, 'reporter', false, 'Masih ada bagian yang longgar.');
+        $this->assertSame('in_progress', $ticket->fresh()->status);
+        $this->assertNull($ticket->fresh()->maintenance->verified_at);
+
+        $proof3 = $this->executionProof($d['team'], 43);
+        $maintenance->finish($ticket, $d['team'], 'Sambungan longgar.', 'Sambungan diperkuat dan diuji.', [], 'complete',
+            expectedExecutionVersion: 2, evidencePaths: [$proof3]);
+        $r3 = $ticket->executionResults()->orderByDesc('version')->firstOrFail();
+        Livewire::actingAs($d['staff'])->test(ViewTicket::class, ['record' => $ticket->id])
+            ->callAction('verifyExecution', data: ['decision' => 'accepted', 'notes' => 'Sambungan diuji secara fisik.'])
+            ->assertHasNoActionErrors();
+        Livewire::actingAs($d['reporter'])->test(ViewTicket::class, ['record' => $ticket->id])
+            ->callAction('verifyExecution', data: ['decision' => 'accepted', 'notes' => 'Ruang kembali berfungsi.'])
+            ->assertHasNoActionErrors();
+
+        $this->denied(fn () => $execution->decide($ticket, $d['manager'], $r3->id, 'manager', true, 'Supervisor belum mengetahui.'));
+        $this->denied(fn () => $maintenance->close($ticket, $d['staff'], true, 'Belum diketahui pimpinan.'));
+        $this->grant($d['supervisor'], $d['titles']['manager'], $d['unit']);
+        Livewire::actingAs($d['supervisor'])->test(\App\Filament\Pages\PengetahuanHasilPekerjaan::class)
+            ->assertCanSeeTableRecords([$r3])
+            ->callTableAction('acknowledge', $r3->getKey(), ['notes' => 'Supervisor mengetahui hasil QC.'])
+            ->assertHasNoTableActionErrors();
+        $this->denied(fn () => $execution->decide($ticket, $d['supervisor'], $r3->id, 'manager', true, 'Tidak boleh merangkap dua tahap.'));
+        $this->assertFalse($execution->acknowledgementInbox($d['supervisor'])->exists());
+        Livewire::actingAs($d['manager'])->test(\App\Filament\Pages\PengetahuanHasilPekerjaan::class)
+            ->assertCanSeeTableRecords([$r3])
+            ->callTableAction('acknowledge', $r3->getKey(), ['notes' => 'Manajer mengetahui hasil perbaikan.'])
+            ->assertHasNoTableActionErrors();
+        $this->assertNotNull($ticket->fresh()->maintenance->execution_acknowledged_at);
+        $this->assertSame(4, $r3->decisions()->count());
+        $this->assertSame(3, $ticket->executionResults()->count());
+        $this->assertSame('rejected', $r1->decisions()->where('stage', 'staff')->value('decision'));
+        $this->assertSame('rejected', $r2->decisions()->where('stage', 'reporter')->value('decision'));
+        $this->denied(fn () => $r1->fresh()->update(['actions' => 'Riwayat dipalsukan.']));
+        $this->denied(fn () => $r1->fresh()->delete());
+        $maintenance->close($ticket, $d['staff'], true, 'Seluruh pemeriksaan dan rekonsiliasi lengkap.');
+        $this->assertSame('closed', $ticket->fresh()->status);
+    }
+
+    public function test_execution_v4_temporary_result_keeps_safety_hold_and_rejects_tampered_evidence(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $d = $this->fixture(cash: true, execution: true);
+        $ticket = $this->start($d);
+        $execution = app(\App\Services\WorkOrderExecutionService::class);
+        $maintenance = app(TicketMaintenanceService::class);
+        $line = $this->materials->addRequirement($ticket, $d['team'], 'Suku cadang', 'pcs', 1);
+        $this->materials->allocateStock($line, $d['staff'], 0, 'Gudang fisik A');
+        $maintenance->waiting($ticket, $d['team'], true, 'Suku cadang belum tersedia.');
+        $proof = $this->executionProof($d['team'], 44);
+        $maintenance->finish($ticket, $d['team'], 'Suku cadang kosong.', 'Penanganan sementara dilakukan.', [], 'temporary',
+            expectedExecutionVersion: 0, evidencePaths: [$proof]);
+        $result = $ticket->executionResults()->sole();
+        $original = \Illuminate\Support\Facades\Storage::disk('local')->get($proof);
+        \Illuminate\Support\Facades\Storage::disk('local')->put($proof, 'Berkas telah berubah.');
+        $this->denied(fn () => $execution->decide($ticket, $d['staff'], $result->id, 'staff', true, 'Bukti rusak tidak dapat diterima.'));
+        \Illuminate\Support\Facades\Storage::disk('local')->put($proof, $original);
+        $execution->decide($ticket, $d['staff'], $result->id, 'staff', true, 'Hasil sementara diperiksa.');
+        $execution->decide($ticket, $d['reporter'], $result->id, 'reporter', true, 'Mengetahui hasil sementara.');
+        $execution->decide($ticket, $d['supervisor'], $result->id, 'supervisor', true, 'Diketahui supervisor.');
+        $execution->decide($ticket, $d['manager'], $result->id, 'manager', true, 'Diketahui manajer.');
+        $this->denied(fn () => $maintenance->close($ticket, $d['staff'], true, 'Tidak boleh dilepas sebagai aman.'));
+        $maintenance->close($ticket, $d['staff'], false, 'Sementara; aset tidak dinyatakan layak.');
+        $this->assertSame('closed', $ticket->fresh()->status);
+        $this->assertNull($ticket->fresh()->maintenance->asset_released_at);
     }
 
     public function test_cash_requires_exact_approval_custody_receipt_and_return_before_closure(): void

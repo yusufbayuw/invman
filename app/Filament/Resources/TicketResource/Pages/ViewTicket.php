@@ -557,22 +557,70 @@ class ViewTicket extends ViewRecord
                 ->form([Forms\Components\Textarea::make('reason')->label('Keterangan')->required()->minLength(3)])
                 ->action(fn (array $data) => app(TicketMaintenanceService::class)
                     ->waiting($this->getRecord(), auth()->user(), false, $data['reason'])),
+            Actions\Action::make('executionProgress')
+                ->label('Catat Progres')->icon('heroicon-o-chart-bar')->color('info')
+                ->visible(fn () => app(\App\Services\WorkOrderExecutionService::class)->mayWork($this->getRecord(), auth()->user()))
+                ->fillForm(fn () => [
+                    'execution_version' => app(\App\Services\WorkOrderExecutionService::class)->version($this->getRecord()),
+                    'submission_key' => (string) \Illuminate\Support\Str::uuid(),
+                ])
+                ->form(TicketWorkForms::progress())
+                ->action(function (array $data): void {
+                    app(\App\Services\WorkOrderExecutionService::class)->progress($this->getRecord(), auth()->user(),
+                        (int) $data['execution_version'], $data['percent'], $data['notes'], $data['submission_key']);
+                    Notification::make()->title('Progres tercatat')->success()->send();
+                }),
             Actions\Action::make('finishMaintenance')
                 ->label('Catat Hasil Perbaikan')->icon('heroicon-o-wrench-screwdriver')
                 ->visible(fn (): bool => $this->getRecord()->maintenance !== null
-                    && $this->getRecord()->status === 'in_progress'
+                    && ($this->getRecord()->status === 'in_progress'
+                        || ($this->getRecord()->executionQcEnabled() && $this->getRecord()->status === 'waiting_parts'))
                     && $this->getRecord()->assigned_to === auth()->id())
-                ->form(TicketWorkForms::finish())
+                ->form(fn () => TicketWorkForms::finishFor($this->getRecord()))
                 ->action(function (array $data): void {
                     app(TicketMaintenanceService::class)->finish(
                         $this->getRecord(), auth()->user(), $data['diagnosis'],
                         $data['actions'], $data['materials'] ?? [], $data['outcome'],
+                        expectedExecutionVersion: isset($data['execution_version']) ? (int) $data['execution_version'] : null,
+                        evidencePaths: $data['files'] ?? [],
                     );
-                    Notification::make()->title('Hasil pekerjaan menunggu verifikasi pelapor')->success()->send();
+                    Notification::make()->title($this->getRecord()->executionQcEnabled()
+                        ? 'Hasil menunggu QC staf' : 'Hasil pekerjaan menunggu verifikasi pelapor')->success()->send();
+                }),
+            Actions\Action::make('verifyExecution')
+                ->label(fn () => $this->getRecord()->reporter_id === auth()->id() ? 'Verifikasi Hasil V4' : 'QC Hasil Perbaikan')
+                ->icon('heroicon-o-clipboard-document-check')->color('success')
+                ->visible(fn () => $this->getRecord()->executionQcEnabled()
+                    && app(\App\Services\WorkOrderExecutionService::class)->canReview($this->getRecord(), auth()->user()))
+                ->fillForm(function (): array {
+                    $result = $this->getRecord()->currentExecutionResult()->firstOrFail();
+                    return [
+                        'result_id' => $result->id,
+                        'stage' => app(\App\Services\WorkOrderExecutionService::class)->stage($result),
+                        'result_summary' => 'Versi '.$result->version.' · '.$result->outcome."\n".$result->diagnosis."\n".$result->actions,
+                    ];
+                })
+                ->modalDescription('Periksa hasil fisik dan bukti versi aktif pada tab Hasil Pekerjaan/Lampiran. Penolakan mengembalikan pekerjaan kepada PIC.')
+                ->form([
+                    Forms\Components\Hidden::make('result_id')->required(),
+                    Forms\Components\Hidden::make('stage')->required(),
+                    Forms\Components\Textarea::make('result_summary')->label('Hasil versi yang diperiksa')->disabled()->dehydrated(false)->rows(6),
+                    Forms\Components\Radio::make('decision')->label('Keputusan')->options([
+                        'accepted' => 'Hasil sesuai', 'rejected' => 'Kembalikan untuk perbaikan',
+                    ])->required(),
+                    Forms\Components\Textarea::make('notes')->label('Catatan pemeriksaan fisik / alasan revisi')->required()->minLength(5)->maxLength(2000),
+                ])
+                ->action(function (array $data): void {
+                    if (! in_array($data['stage'], ['staff', 'reporter'], true)) {
+                        throw \Illuminate\Validation\ValidationException::withMessages(['stage' => 'Tahap QC tidak valid.']);
+                    }
+                    app(\App\Services\WorkOrderExecutionService::class)->decide($this->getRecord(), auth()->user(),
+                        (int) $data['result_id'], $data['stage'], $data['decision'] === 'accepted', $data['notes']);
+                    Notification::make()->title('Pemeriksaan hasil tercatat')->success()->send();
                 }),
             Actions\Action::make('verifyMaintenance')
                 ->label('Verifikasi Hasil')->icon('heroicon-o-clipboard-document-check')->color('success')
-                ->visible(fn (): bool => $this->getRecord()->maintenance !== null
+                ->visible(fn (): bool => ! $this->getRecord()->executionQcEnabled() && $this->getRecord()->maintenance !== null
                     && $this->getRecord()->status === 'resolved'
                     && ! $this->getRecord()->maintenance->verified_at
                     && $this->getRecord()->reporter_id === auth()->id())
@@ -589,6 +637,7 @@ class ViewTicket extends ViewRecord
                 ->visible(fn (): bool => $this->getRecord()->maintenance !== null
                     && $this->getRecord()->status === 'resolved'
                     && $this->getRecord()->maintenance->verified_at !== null
+                    && (! $this->getRecord()->executionQcEnabled() || $this->getRecord()->maintenance->execution_acknowledged_at !== null)
                     && app(WorkOrderWorkflowService::class)->canPerform($this->getRecord(), auth()->user(), 'close')
                     && ! $this->getRecord()->workOrderApprovals()->where('checkpoint', 'final')->whereIn('status', ['pending', 'rejected'])->exists())
                 ->form([
@@ -636,7 +685,7 @@ class ViewTicket extends ViewRecord
                     ->accept($this->getRecord(), auth()->user(), $data['override_reason'])),
             Actions\Action::make('overrideFinishMaintenance')
                 ->label('Input Hasil atas Nama Petugas')->icon('heroicon-o-clipboard-document-list')->color('warning')
-                ->visible(fn (): bool => $this->getRecord()->maintenance !== null
+                ->visible(fn (): bool => ! $this->getRecord()->executionQcEnabled() && $this->getRecord()->maintenance !== null
                     && $this->getRecord()->status === 'in_progress'
                     && $this->canOverrideAssigned())
                 ->form([
@@ -652,7 +701,7 @@ class ViewTicket extends ViewRecord
                 }),
             Actions\Action::make('overrideVerifyMaintenance')
                 ->label('Override Verifikasi Pelapor')->icon('heroicon-o-check-badge')->color('warning')
-                ->visible(fn (): bool => $this->getRecord()->maintenance !== null
+                ->visible(fn (): bool => ! $this->getRecord()->executionQcEnabled() && $this->getRecord()->maintenance !== null
                     && $this->getRecord()->status === 'resolved'
                     && ! $this->getRecord()->maintenance->verified_at
                     && $this->canOverrideReporter())
@@ -672,6 +721,7 @@ class ViewTicket extends ViewRecord
                 ->visible(fn (): bool => $this->getRecord()->maintenance !== null
                     && $this->getRecord()->status === 'resolved'
                     && $this->getRecord()->maintenance->verified_at !== null
+                    && (! $this->getRecord()->executionQcEnabled() || $this->getRecord()->maintenance->execution_acknowledged_at !== null)
                     && $this->canOverrideSuperior())
                 ->form([
                     Forms\Components\Toggle::make('safe')->label('Aset terverifikasi fisik aman digunakan')
