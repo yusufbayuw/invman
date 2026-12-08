@@ -6,6 +6,12 @@
 
 Stage E parent 35cf7a4bbfa8a8a60cc922233c2b1fb4d85a6461 passed Quality Guard run 47771544755: SQLite 501 passed, one skipped, 5,681 assertions; MySQL 501 passed, one skipped, 5,687 assertions. PHP and both Node audit logs reported no advisories/vulnerabilities on that run. These results do not prove the final-QA candidate passes.
 
+## Verification cadence (Fast CI / Release Gate)
+
+Draft PR updates run Fast CI: the complete SQLite/Laravel regression suite, existing security audits, PHP lint, Node session recovery test and asset build. No existing test is removed. Full MySQL, concurrency, migration rehearsals and desktop/mobile UAT run on review-ready PRs, on new commits to those PRs, and when their respective workflows are manually dispatched. Quality Guard also retains its full main-push verification. Returning a PR to draft defers expensive jobs; obsolete PR runs are cancelled within each workflow. Manual dispatches use an independent concurrency group. UAT has no path filter on ready PRs targeting main, so changes limited to dependencies, migrations, configuration or tests cannot accidentally omit the release journey.
+
+For money, authorization, inventory or migration changes during draft development, run the relevant focused tests locally and manually dispatch Quality Guard when MySQL or migration evidence is needed. A draft Fast CI success, or any skipped job, is not release evidence. Before merge, require successful, non-skipped `php-tests`, `mysql-regression`, `operational-uat`, and `operational-uat-mobile` for the exact current candidate SHA, plus independent business review. Prefer ready-for-review to trigger both workflows; manual dispatches must target the candidate branch, and results must match its SHA. If a commit changes, evidence from the previous SHA is insufficient. Branch protection is not currently enabled on main; this cadence is a workflow/reviewer policy, not enforced merge protection. Changing repository protection requires a separate owner decision. Do not merge on draft/skipped checks.
+
 ## Required final gates
 
 - Exact final candidate Quality Guard, fresh MySQL schema, isolated legacy-upgrade rehearsal (extended to all V4 flags and ledgers), no implicit legacy enrollment, full regression and existing authority/security tests.

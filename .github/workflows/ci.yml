@@ -4,15 +4,26 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Cancel obsolete PR runs, but keep manual release rehearsals independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   php-tests:
     runs-on: ubuntu-latest
     steps:
+      - name: Explain verification tier
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft
+        run: |
+          echo '## Fast CI (draft PR)' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Full SQLite regression, dependency/security audits, lint and asset checks. MySQL and full browser UAT are deferred until ready for review or manual dispatch. Skipped release jobs are NOT release approval.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout
         uses: actions/checkout@v4
       - name: Setup PHP
@@ -93,6 +104,9 @@ jobs:
         run: php artisan test --no-ansi
 
   mysql-regression:
+    # Draft development uses Fast CI. Every review-ready PR, manual run and
+    # push to main still executes the unchanged full MySQL release checks.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     services:
       mysql:

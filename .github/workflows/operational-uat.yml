@@ -2,15 +2,18 @@ name: InvMan Operational UAT
 on:
   pull_request:
     branches: [main]
-    paths:
-      - 'tests/Support/OperationalUat/**'
-      - '.github/workflows/operational-uat.yml'
-      - 'app/**'
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   operational-uat:
+    # A draft is a development candidate, not an approved release.
+    # Do not start services or browsers for ordinary draft PR updates.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: ${{ matrix.viewport == 'desktop' && 'operational-uat' || 'operational-uat-mobile' }}
     strategy:
       fail-fast: false
