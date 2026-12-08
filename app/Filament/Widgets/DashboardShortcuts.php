@@ -5,11 +5,15 @@ namespace App\Filament\Widgets;
 use App\Filament\Pages\AjukanPeminjaman;
 use App\Filament\Pages\PeminjamanCepat;
 use App\Filament\Pages\PeminjamanSaya;
+use App\Filament\Pages\PendapatTeknis;
+use App\Filament\Pages\PengetahuanHasilPekerjaan;
+use App\Filament\Pages\PersetujuanPengadaan;
 use App\Filament\Pages\TugasTeknisi;
 use App\Filament\Resources\G004M008ActivityResource;
 use App\Filament\Resources\TicketResource;
 use App\Models\TicketTeamMember;
 use App\Services\ModuleManager;
+use App\Services\WorkOrderConsultationService;
 use App\Services\WorkOrderWorkflowService;
 use Filament\Widgets\Widget;
 use Illuminate\Database\Eloquent\Builder;
@@ -37,6 +41,20 @@ class DashboardShortcuts extends Widget
         }
         if ($canCreateTicket) {
             $links[] = $this->link('Laporan Kerusakan', 'Laporkan kerusakan dan pantau penanganannya.', 'heroicon-o-wrench-screwdriver', TicketResource::getUrl('create'), true);
+        }
+        // Each shortcut reuses the corresponding inbox's existing scope.
+        // A procurement approver may not have general access to the ticket.
+        if ($user?->is_enabled) {
+            if (PersetujuanPengadaan::canAccess()) {
+                $links[] = $this->link('Putuskan Pengadaan', 'Permintaan material menunggu keputusan Anda.', 'heroicon-o-shopping-cart', PersetujuanPengadaan::getUrl());
+            }
+            if (PengetahuanHasilPekerjaan::canAccess()) {
+                $links[] = $this->link('Ketahui Hasil Pekerjaan', 'Hasil QC menunggu pencatatan diketahui oleh Anda.', 'heroicon-o-check-circle', PengetahuanHasilPekerjaan::getUrl());
+            }
+            if (app(WorkOrderConsultationService::class)->inbox($user)
+                ->where('status', 'pending')->whereHas('ticket', fn (Builder $ticket) => $ticket->where('status', 'open'))->exists()) {
+                $links[] = $this->link('Jawab Pendapat Teknis', 'Ada pertanyaan teknis yang menunggu jawaban Anda.', 'heroicon-o-chat-bubble-left-right', PendapatTeknis::getUrl());
+            }
         }
         if ($user && TicketResource::canViewAny()) {
             if (TicketResource::getEloquentQuery()->whereHas('workOrderApprovals', fn (Builder $approvals) =>
