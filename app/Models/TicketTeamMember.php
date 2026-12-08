@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\WorkOrderAuthoritySnapshot;
 use App\Services\WorkOrderWorkflowService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -148,8 +149,20 @@ class TicketTeamMember extends Model
         return $result;
     }
 
-    public static function qualifiesFor(Ticket $ticket, User $technician): bool
+    public static function qualifiesFor(Ticket $ticket, User $technician, ?WorkOrderAuthoritySnapshot $authority = null): bool
     {
+        if ($ticket->procurement_workflow_id !== null) {
+            $technician = $authority ? $authority->user($technician->id) : User::query()->find($technician->id);
+            if (! $technician?->is_enabled || (int) $ticket->reporter_id === (int) $technician->id) {
+                return false;
+            }
+            $member = $authority ? $authority->teamMember($technician->id) : $technician->ticketTeamMember()->first();
+
+            return $member?->is_active && ($ticket->g002_m003_item_management_id
+                ? (int) $member->g002_m003_item_management_id === (int) $ticket->g002_m003_item_management_id
+                : (int) $technician->g001_m001_unit_id === (int) $ticket->g001_m001_unit_id);
+        }
+
         if (! User::query()->whereKey($technician->id)->where('is_enabled', true)->exists()
             || (int) $ticket->reporter_id === (int) $technician->id) {
             return false;

@@ -12,6 +12,8 @@ use App\Models\G005M019VehicleReservation;
 use App\Models\LoanRequestNeed;
 use App\Models\LoanReservationStatusHistory;
 use App\Models\User;
+use App\Models\WorkOrderCashEntry;
+use App\Models\WorkOrderCashCompletion;
 use App\Services\LoanRequestService;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Database\Eloquent\MassAssignmentException;
@@ -44,6 +46,32 @@ class MassAssignmentHardeningTest extends TestCase
                 $this->assertNotEmpty($instance->getFillable(), "{$class} must have an explicit fillable list");
                 $this->assertNotContains('*', $instance->getFillable(), "{$class} cannot use '*' as fillable");
             }
+        }
+
+        $this->assertFalse(Model::isUnguarded());
+    }
+
+    public function test_cash_models_allow_only_descriptive_input_and_guard_financial_audit_fields(): void
+    {
+        $entry = new WorkOrderCashEntry(['reference' => 'ADV-01']);
+        $completion = new WorkOrderCashCompletion(['notes' => 'Belanja selesai.']);
+
+        $this->assertSame(['reference'], $entry->getFillable());
+        $this->assertSame(['notes'], $completion->getFillable());
+        $this->assertSame('ADV-01', $entry->reference);
+        $this->assertSame('Belanja selesai.', $completion->notes);
+
+        foreach ([
+            'id', 'revision_id', 'advance_id', 'kind', 'status', 'amount',
+            'quantity', 'actor_id', 'custodian_id', 'decided_by', 'decided_at',
+            'decision_note', 'recorded_at', 'submission_key', 'vendor',
+            'invoice_key', 'evidence_path', 'evidence_sha256',
+        ] as $column) {
+            $this->assertFalse($entry->isFillable($column), "Cash entry {$column} must be service-only");
+        }
+
+        foreach (['id', 'revision_id', 'actor_id', 'declared_at', 'status'] as $column) {
+            $this->assertFalse($completion->isFillable($column), "Cash completion {$column} must be service-only");
         }
 
         $this->assertFalse(Model::isUnguarded());

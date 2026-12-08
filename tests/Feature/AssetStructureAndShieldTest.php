@@ -80,6 +80,24 @@ class AssetStructureAndShieldTest extends TestCase
         $this->assertDatabaseHas('asset_bulk_movements', ['item_id' => $bulk->id, 'delta' => -20]);
     }
 
+    public function test_bulk_borrowability_edit_preserves_stock_corrected_after_the_edit_opened(): void
+    {
+        [$unit, $group, , , $facility] = $this->fixture();
+        $item = $this->item($unit, $group, 'Bulk stock corrected', 0, 'bulk');
+        $stock = app(AssetBulkStockService::class);
+
+        $stock->adjust($item, 12, 'Koreksi stok awal', $facility);
+        $item->update(['is_borrowable' => false]);
+        $this->assertSame(0, (int) $item->fresh()->available_quantity);
+
+        $stock->adjust($item, 4, 'Pemeriksaan gudang', $facility);
+        $item->update(['is_borrowable' => true]);
+        $item->refresh();
+        $this->assertSame(16, (int) $item->available_quantity);
+        $this->assertSame(16, (int) $item->quantity);
+        $this->assertSame(2, $item->bulkMovements()->count());
+    }
+
     public function test_asset_relations_block_cycles_and_cross_management_links(): void
     {
         [$unit, $group, $otherGroup, $manager] = $this->fixture();

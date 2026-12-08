@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\G002M015ItemInstanceResource\RelationManagers;
 
+use App\Filament\Resources\G002M015ItemInstanceResource;
 use App\Models\AssetRelation;
 use App\Models\G002M015ItemInstance;
 use App\Services\AssetRelationService;
@@ -10,11 +11,28 @@ use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 
 class AssetRelationsRelationManager extends RelationManager
 {
     protected static string $relationship = 'childRelations';
     protected static ?string $title = 'Hubungan dan Komponen Aset';
+
+    public static function canViewForRecord(Model $ownerRecord, string $pageClass): bool
+    {
+        return (bool) auth()->user()?->is_enabled && G002M015ItemInstanceResource::canView($ownerRecord);
+    }
+
+    public function mount(): void
+    {
+        $this->hydrate();
+        parent::mount();
+    }
+
+    public function hydrate(): void
+    {
+        abort_unless(static::canViewForRecord($this->getOwnerRecord(), $this->getPageClass()), 403);
+    }
 
     public function form(\Filament\Forms\Form $form): \Filament\Forms\Form
     {
@@ -30,6 +48,9 @@ class AssetRelationsRelationManager extends RelationManager
     public function table(Table $table): Table
     {
         return $table
+            ->modifyQueryUsing(fn (Builder $query) => $query->whereIn(
+                'child_instance_id', G002M015ItemInstanceResource::getEloquentQuery()->select('id'),
+            ))
             ->recordTitleAttribute('id')
             ->columns([
                 Tables\Columns\TextColumn::make('childInstance.code')->label('Kode Aset')->searchable(),
@@ -54,20 +75,24 @@ class AssetRelationsRelationManager extends RelationManager
                             ])->required(),
                         Forms\Components\Select::make('child_instance_id')
                             ->label('Pilih Aset Satuan')
-                            ->options(function (): array {
-                                /** @var G002M015ItemInstance $parent */
-                                $parent = $this->getOwnerRecord();
-                                return G002M015ItemInstance::query()
-                                    ->whereKeyNot($parent->id)
-                                    ->where('g001_m001_unit_id', $parent->g001_m001_unit_id)
-                                    ->whereHas('item', fn (Builder $q) => $q->where(
-                                        'g002_m003_item_management_id',
-                                        $parent->item?->g002_m003_item_management_id,
-                                    ))
-                                    ->orderBy('name')->limit(200)
-                                    ->get()->mapWithKeys(fn ($u) => [$u->id => ($u->code ?: $u->id).' - '.$u->name])
+                            ->getSearchResultsUsing(function (string $search): array {
+                                $query = $this->relatedAssetChoices();
+                                if ($search !== '') {
+                                    $query->where(fn (Builder $matches) => $matches
+                                        ->whereLike('name', '%'.$search.'%')
+                                        ->orWhereLike('code', '%'.$search.'%'));
+                                }
+
+                                return $query->orderBy('name')->orderBy('id')->limit(50)->get()
+                                    ->mapWithKeys(fn (G002M015ItemInstance $asset) => [$asset->id => $this->assetLabel($asset)])
                                     ->all();
-                            })->searchable()->required(),
+                            })
+                            ->getOptionLabelUsing(function ($value): ?string {
+                                $asset = $this->relatedAssetChoices()->find($value);
+
+                                return $asset ? $this->assetLabel($asset) : null;
+                            })
+                            ->searchable()->preload()->required(),
                     ])
                     ->action(function (array $data): void {
                         app(AssetRelationService::class)->connect(
@@ -90,5 +115,23 @@ class AssetRelationsRelationManager extends RelationManager
                     ->authorize(fn (AssetRelation $record) => !$this->isReadOnly() && (auth()->user()?->can('update', $record->parentInstance) ?? false))
                     ->action(fn (AssetRelation $record) => app(AssetRelationService::class)->disconnect($record, auth()->user())),
             ]);
+    }
+
+    private function relatedAssetChoices(): Builder
+    {
+        /** @var G002M015ItemInstance $parent */
+        $parent = $this->getOwnerRecord();
+
+        return G002M015ItemInstanceResource::getEloquentQuery()
+            ->whereKeyNot($parent->id)
+            ->where('g001_m001_unit_id', $parent->g001_m001_unit_id)
+            ->whereHas('item', fn (Builder $item) => $item
+                ->where('g001_m001_unit_id', $parent->item?->g001_m001_unit_id)
+                ->where('g002_m003_item_management_id', $parent->item?->g002_m003_item_management_id));
+    }
+
+    private function assetLabel(G002M015ItemInstance $asset): string
+    {
+        return ($asset->code ?: $asset->id).' - '.$asset->name;
     }
 }

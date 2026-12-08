@@ -8,7 +8,7 @@ use Illuminate\Validation\ValidationException;
 
 class WorkOrderRevision extends Model
 {
-    protected $fillable = ['ticket_id', 'rejected_approval_id', 'actor_id', 'revision', 'checkpoint', 'reason', 'before', 'after'];
+    protected $fillable = ['ticket_id', 'rejected_approval_id', 'actor_id', 'revision', 'checkpoint', 'target', 'reason', 'before', 'after'];
     protected $casts = ['before' => 'array', 'after' => 'array', 'revision' => 'integer'];
 
     public function actor(): BelongsTo { return $this->belongsTo(User::class, 'actor_id'); }

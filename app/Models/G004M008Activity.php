@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\ReservationStatus;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -11,6 +12,9 @@ use Illuminate\Validation\ValidationException;
 
 class G004M008Activity extends Model
 {
+    // An activity can be in use while some sibling needs still await a decision.
+    public const PENDING_HOLD_STATUSES = [ReservationStatus::Submitted->value, ReservationStatus::CheckedOut->value];
+
     /** Explicit, audited mass-assignment allowlist. */
     protected $fillable = [
         'user_id',

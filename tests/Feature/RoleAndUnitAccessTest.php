@@ -140,6 +140,8 @@ class RoleAndUnitAccessTest extends TestCase
         $item = G002M007Item::query()->create([
             'name' => 'Proyektor',
             'g002_m003_item_management_id' => $management->id,
+            'quantity' => 1,
+            'is_borrowable' => true,
         ]);
         $reservation = $this->reservation($activity, $item);
 

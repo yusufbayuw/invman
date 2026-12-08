@@ -52,6 +52,30 @@ class WorkOrderWorkflowResource extends Resource
             Forms\Components\Select::make('dispatch_job_title_id')->label('Jabatan teknisi lintas unit untuk laporan tanpa aset')
                 ->relationship('dispatchTitle', 'name', fn ($query) => $query->where('is_active', true))->searchable()->preload()
                 ->helperText('Khusus laporan tanpa aset: mengizinkan teknisi lintas unit bila masih anggota tim aktif dan mempunyai jabatan yang sesuai. Kosong = batas unit existing.')->live(),
+            Forms\Components\Toggle::make('material_procurement_v4')->label('Aktifkan pengadaan material V4')
+                ->default(false)->live()
+                ->helperText('Berlaku pada tiket baru setelah publikasi manual. Atur tahap awal supervisor lalu manajer dengan jabatan yang sama seperti pengadaan.'),
+            Forms\Components\Toggle::make('cash_settlement_v4')->label('Wajibkan pertanggungjawaban uang belanja V4')
+                ->default(false)->live()
+                ->visible(fn (Forms\Get $get): bool => (bool) $get('material_procurement_v4'))
+                ->helperText('Tiket baru memakai versi ini. Pembelian tunai harus dipertanggungjawabkan sebelum penutupan.'),
+            Forms\Components\Toggle::make('execution_qc_v4')->label('Aktifkan pelaksanaan dan QC hasil V4')
+                ->default(false)->live()
+                ->visible(fn (Forms\Get $get): bool => (bool) $get('material_procurement_v4') && (bool) $get('cash_settlement_v4'))
+                ->helperText('Hasil berversi, bukti wajib, rekonsiliasi material, QC staf dan pelapor, diketahui supervisor lalu manajer.'),
+            Forms\Components\Toggle::make('budget_backlog_v4')->label('Aktifkan pemeriksaan anggaran dan backlog RKA V4')
+                ->default(false)
+                ->visible(fn (Forms\Get $get): bool => (bool) $get('execution_qc_v4')
+                    && (bool) $get('material_procurement_v4') && (bool) $get('cash_settlement_v4'))
+                ->helperText('Wajibkan tindak lanjut untuk keputusan tanpa perbaikan atau penutupan tanpa kelayakan aset. Referensi RKA dicatat manual, bukan alokasi otomatis.'),
+            Forms\Components\Select::make('purchase_supervisor_title_id')->label('Jabatan supervisor pengadaan')
+                ->relationship('purchaseSupervisorTitle', 'name', fn ($query) => $query->where('is_active', true))->searchable()
+                ->visible(fn (Forms\Get $get): bool => (bool) $get('material_procurement_v4'))
+                ->required(fn (Forms\Get $get): bool => (bool) $get('material_procurement_v4')),
+            Forms\Components\Select::make('purchase_manager_title_id')->label('Jabatan manajer pengadaan')
+                ->relationship('purchaseManagerTitle', 'name', fn ($query) => $query->where('is_active', true))->searchable()
+                ->visible(fn (Forms\Get $get): bool => (bool) $get('material_procurement_v4'))
+                ->required(fn (Forms\Get $get): bool => (bool) $get('material_procurement_v4')),
             Forms\Components\Placeholder::make('workflow_authority_impact')
                 ->label('Dampak pembagian kewenangan')
                 ->content(fn (Forms\Get $get): string =>

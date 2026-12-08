@@ -5,11 +5,14 @@ namespace App\Filament\Widgets;
 use App\Filament\Pages\AjukanPeminjaman;
 use App\Filament\Pages\PeminjamanCepat;
 use App\Filament\Pages\PeminjamanSaya;
-use App\Filament\Pages\RingkasanPeminjaman;
 use App\Filament\Pages\TugasTeknisi;
 use App\Filament\Resources\G004M008ActivityResource;
 use App\Filament\Resources\TicketResource;
+use App\Models\TicketTeamMember;
+use App\Services\ModuleManager;
+use App\Services\WorkOrderWorkflowService;
 use Filament\Widgets\Widget;
+use Illuminate\Database\Eloquent\Builder;
 
 class DashboardShortcuts extends Widget
 {
@@ -22,6 +25,9 @@ class DashboardShortcuts extends Widget
     public function shortcuts(): array
     {
         $user = auth()->user();
+        $modules = app(ModuleManager::class);
+        $canCreateTicket = TicketResource::canCreate();
+        $canViewLoans = PeminjamanSaya::canAccess();
         $links = [];
         if (PeminjamanCepat::canAccess()) {
             $links[] = $this->link('Pinjaman Cepat', 'Satu jenis aset, formulir ringkas.', 'heroicon-o-bolt', PeminjamanCepat::getUrl(), true);
@@ -29,24 +35,31 @@ class DashboardShortcuts extends Widget
         if (AjukanPeminjaman::canAccess()) {
             $links[] = $this->link('Pinjaman Multi-aset', 'Gabungkan barang, ruangan, dan kendaraan dalam satu pengajuan.', 'heroicon-o-squares-plus', AjukanPeminjaman::getUrl(), true);
         }
-        if (TicketResource::canCreate()) {
+        if ($canCreateTicket) {
             $links[] = $this->link('Laporan Kerusakan', 'Laporkan kerusakan dan pantau penanganannya.', 'heroicon-o-wrench-screwdriver', TicketResource::getUrl('create'), true);
         }
+        if ($user && TicketResource::canViewAny()) {
+            if (TicketResource::getEloquentQuery()->whereHas('workOrderApprovals', fn (Builder $approvals) =>
+                app(WorkOrderWorkflowService::class)->scopeActionableCandidates($approvals, $user))->exists()) {
+                $links[] = $this->link('Persetujuan Saya', 'Buka tahap Work Order yang menunggu keputusan Anda.', 'heroicon-o-clipboard-document-check', TicketResource::getUrl(parameters: ['activeTab' => 'my_approvals']));
+            }
+            if (TicketTeamMember::descendantsOf($user) !== []) {
+                $links[] = $this->link('Tugas Tim Saya', 'Pantau tiket yang ditugaskan kepada anggota tim Anda.', 'heroicon-o-user-group', TicketResource::getUrl(parameters: ['activeTab' => 'team']));
+            }
+            $links[] = $this->link($canCreateTicket ? 'Pantau Laporan' : 'Buka Tiket', 'Lihat status, percakapan, dan riwayat penanganan.', 'heroicon-o-ticket', TicketResource::getUrl());
+        }
         if ($user?->isFacility() && G004M008ActivityResource::canViewAny()
-            && app(\App\Services\ModuleManager::class)->anyLoanTypeEnabled()) {
+            && $modules->anyLoanTypeEnabled()) {
             $links[] = $this->link('Tinjau Pengajuan', 'Periksa kebutuhan dan persetujuan.', 'heroicon-o-inbox-stack', G004M008ActivityResource::getUrl());
         }
-        if (PeminjamanSaya::canAccess()) {
+        if ($canViewLoans) {
             $links[] = $this->link(PeminjamanSaya::getNavigationLabel(), 'Lihat status dan tindak lanjut pinjaman.', 'heroicon-o-clipboard-document-list', PeminjamanSaya::getUrl());
         }
         if (TugasTeknisi::hasActiveTasks()) {
             $links[] = $this->link('Tugas Saya', 'Dokumentasikan pekerjaan dan kirim hasil.', 'heroicon-o-wrench-screwdriver', TugasTeknisi::getUrl());
         }
-        if (RingkasanPeminjaman::canAccess() && app(\App\Services\ModuleManager::class)->enabled('public_schedule')) {
+        if ($canViewLoans && $modules->enabled('public_schedule')) {
             $links[] = $this->link('Lihat Jadwal', 'Cek jadwal peminjaman aset.', 'heroicon-o-calendar-days', url('/'));
-        }
-        if (! TicketResource::canCreate() && TicketResource::canViewAny()) {
-            $links[] = $this->link('Buka Tiket', 'Lihat percakapan dan riwayat penanganan.', 'heroicon-o-ticket', TicketResource::getUrl());
         }
 
         return $links;

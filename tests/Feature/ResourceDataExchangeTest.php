@@ -158,6 +158,46 @@ class ResourceDataExchangeTest extends TestCase
         $this->assertSame(2, $item->item_instance()->count());
     }
 
+    public function test_bulk_inventory_import_keeps_available_stock_in_sync_with_loanability(): void
+    {
+        $item = M\G002M007Item::create([
+            'name' => 'Bulk stock', 'tracking_mode' => 'bulk', 'quantity' => 12, 'is_borrowable' => false,
+        ]);
+        $resource = R\G002M007ItemResource::class;
+
+        $this->runImport($resource, [['id' => $item->id, 'is_borrowable' => 1]], 'update');
+        $this->assertSame(12, (int) $item->fresh()->available_quantity);
+        $this->runImport($resource, [['id' => $item->id, 'is_borrowable' => 0]], 'update');
+        $item->refresh();
+        $this->assertSame(0, (int) $item->available_quantity);
+        $this->assertSame(12, (int) $item->quantity);
+        $this->assertSame(0, $item->item_instance()->count());
+        $this->assertSame(0, $item->bulkMovements()->count());
+    }
+
+    public function test_asset_manager_import_cannot_clear_an_items_management_group(): void
+    {
+        $group = M\G002M003ItemManagement::create(['name' => 'Assigned group']);
+        $manager = M\User::factory()->create();
+        $group->users()->attach($manager);
+        $item = M\G002M007Item::create([
+            'name' => 'Shared stock', 'g002_m003_item_management_id' => $group->id, 'is_borrowable' => false,
+        ]);
+        $resource = R\G002M007ItemResource::class;
+        $this->actingAs($manager);
+
+        $this->assertSame(['created' => 0, 'updated' => 1], $this->runImport(
+            $resource, [['id' => $item->id, 'name' => 'Updated stock']], 'update',
+        ));
+        try {
+            $this->runImport($resource, [['id' => $item->id, 'g002_m003_item_management_id' => '']], 'update');
+            $this->fail('A blank group must not remove the manager scope.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            $this->assertSame(403, $exception->getStatusCode());
+        }
+        $this->assertSame($group->id, $item->fresh()->g002_m003_item_management_id);
+    }
+
     public function test_user_passwords_and_derived_management_roles_are_preserved(): void
     {
         $password = 'Synthetic!Import2026';

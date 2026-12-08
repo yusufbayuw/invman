@@ -17,7 +17,6 @@ use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class TugasTeknisi extends Page implements HasTable
@@ -38,6 +37,11 @@ class TugasTeknisi extends Page implements HasTable
         return app(\App\Services\ModuleManager::class)->enabled('tickets') && (bool) ($user?->is_enabled
             && ($user->isFacility() || $user->isAssetManager()
                 || $user->ticketTeamMember()->where('is_active', true)->exists()));
+    }
+
+    public function hydrate(): void
+    {
+        abort_unless(static::canAccess(), 403);
     }
 
     /** Navigation relevance only; access and transaction eligibility stay unchanged. */
@@ -155,12 +159,10 @@ class TugasTeknisi extends Page implements HasTable
                                 'before' => 'Sebelum perbaikan',
                                 'after' => 'Sesudah perbaikan',
                             ])->required(),
-                        Forms\Components\FileUpload::make('files')
-                            ->label('Foto lokasi / hasil pekerjaan')
-                            ->image()->multiple()->maxFiles(3)->maxSize(5120)
+                        TicketWorkForms::attachments('Foto lokasi / hasil pekerjaan')
+                            ->image()
                             ->acceptedFileTypes(['image/jpeg', 'image/png'])
-                            ->disk('local')->directory('tickets/attachments')
-                            ->visibility('private')->required()
+                            ->required()
                             ->helperText('JPG/PNG maksimal 5 MB per file, maksimal 3 foto. Foto terlihat dalam Percakapan tiket.'),
                         Forms\Components\Textarea::make('notes')->label('Keterangan singkat')
                             ->rows(2)->maxLength(1500)
@@ -181,10 +183,7 @@ class TugasTeknisi extends Page implements HasTable
                         $caption = $stage === 'before' ? 'Sebelum perbaikan' : 'Sesudah perbaikan';
                         $note = trim((string) ($data['notes'] ?? ''));
                         $body = $caption.($note !== '' ? ': '.$note : ' — dokumentasi lapangan');
-                        DB::transaction(function () use ($record, $body, $files): void {
-                            $comment = app(TicketService::class)->comment($record, auth()->user(), $body);
-                            app(TicketService::class)->attach($record, auth()->user(), $files, $comment);
-                        }, 3);
+                        app(TicketService::class)->comment($record, auth()->user(), $body, paths: $files);
                         Notification::make()->title('Foto pekerjaan tersimpan pada percakapan tiket')->success()->send();
                     }),
                 Tables\Actions\Action::make('wait')
@@ -211,17 +210,34 @@ class TugasTeknisi extends Page implements HasTable
                         app(TicketMaintenanceService::class)->waiting($record, auth()->user(), false, $data['reason']);
                         Notification::make()->title('Pekerjaan dilanjutkan')->success()->send();
                     }),
+                Tables\Actions\Action::make('execution_progress')
+                    ->label('Catat Progres')->icon('heroicon-o-chart-bar')
+                    ->visible(fn (Ticket $record) => app(\App\Services\WorkOrderExecutionService::class)->mayWork($record, auth()->user()))
+                    ->fillForm(fn (Ticket $record) => [
+                        'execution_version' => app(\App\Services\WorkOrderExecutionService::class)->version($record),
+                        'submission_key' => (string) \Illuminate\Support\Str::uuid(),
+                    ])
+                    ->form(TicketWorkForms::progress())
+                    ->action(function (Ticket $record, array $data): void {
+                        app(\App\Services\WorkOrderExecutionService::class)->progress($record, auth()->user(),
+                            (int) $data['execution_version'], $data['percent'], $data['notes'], $data['submission_key']);
+                        Notification::make()->title('Progres tercatat')->success()->send();
+                    }),
                 Tables\Actions\Action::make('finish')
                     ->label('Catat Hasil')->icon('heroicon-o-clipboard-document-check')
                     ->color('success')->button()->size('sm')
-                    ->visible(fn (Ticket $record): bool => static::mayWork($record) && $record->status === 'in_progress')
-                    ->form(TicketWorkForms::finish())
+                    ->visible(fn (Ticket $record): bool => static::mayWork($record)
+                        && ($record->status === 'in_progress' || $record->executionQcEnabled()))
+                    ->form(fn (Ticket $record) => TicketWorkForms::finishFor($record))
                     ->action(function (Ticket $record, array $data): void {
                         app(TicketMaintenanceService::class)->finish(
                             $record, auth()->user(), $data['diagnosis'], $data['actions'],
                             $data['materials'] ?? [], $data['outcome'],
+                            expectedExecutionVersion: isset($data['execution_version']) ? (int) $data['execution_version'] : null,
+                            evidencePaths: $data['files'] ?? [],
                         );
-                        Notification::make()->title('Hasil pekerjaan dikirim untuk verifikasi pelapor')->success()->send();
+                        Notification::make()->title($record->executionQcEnabled()
+                            ? 'Hasil menunggu QC staf' : 'Hasil pekerjaan dikirim untuk verifikasi pelapor')->success()->send();
                     }),
                 Tables\Actions\Action::make('detail')
                     ->label('Detail Tiket')->icon('heroicon-o-arrow-top-right-on-square')

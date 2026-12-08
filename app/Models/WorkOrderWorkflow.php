@@ -12,10 +12,15 @@ class WorkOrderWorkflow extends Model
     protected $fillable = [
         'g001_m001_unit_id', 'version', 'status', 'steps', 'assign_job_title_id',
         'close_job_title_id', 'dispatch_job_title_id', 'created_by', 'published_at',
+        'material_procurement_v4', 'purchase_supervisor_title_id', 'purchase_manager_title_id', 'cash_settlement_v4', 'execution_qc_v4', 'budget_backlog_v4',
     ];
 
     protected $casts = [
         'steps' => 'array',
+        'material_procurement_v4' => 'boolean',
+        'cash_settlement_v4' => 'boolean',
+        'execution_qc_v4' => 'boolean',
+        'budget_backlog_v4' => 'boolean',
         'version' => 'integer',
         'published_at' => 'datetime',
     ];
@@ -38,6 +43,28 @@ class WorkOrderWorkflow extends Model
     public function dispatchTitle(): BelongsTo
     {
         return $this->belongsTo(WorkOrderJobTitle::class, 'dispatch_job_title_id');
+    }
+
+    public function purchaseSupervisorTitle(): BelongsTo
+    {
+        return $this->belongsTo(WorkOrderJobTitle::class, 'purchase_supervisor_title_id');
+    }
+
+    public function purchaseManagerTitle(): BelongsTo
+    {
+        return $this->belongsTo(WorkOrderJobTitle::class, 'purchase_manager_title_id');
+    }
+
+    public function procurementTitles(): ?array
+    {
+        $titles = [
+            'staff' => (int) $this->assign_job_title_id,
+            'supervisor' => (int) $this->purchase_supervisor_title_id,
+            'manager' => (int) $this->purchase_manager_title_id,
+        ];
+
+        return $this->material_procurement_v4 && min($titles) > 0 && count(array_unique($titles)) === 3
+            ? $titles : null;
     }
 
     protected static function booted(): void

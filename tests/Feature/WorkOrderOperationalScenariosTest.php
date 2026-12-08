@@ -2,6 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Filament\Pages\TugasTeknisi;
+use App\Filament\Resources\TicketResource;
+use App\Filament\Resources\TicketResource\Pages\ListTickets;
 use App\Filament\Resources\TicketResource\Pages\ViewTicket;
 use App\Filament\Resources\RelationManagers\TicketWorkOrderMaterialsRelationManager;
 use App\Filament\Resources\RelationManagers\TicketWorkOrderMaterialOrdersRelationManager;
@@ -11,6 +14,7 @@ use App\Models\User;
 use App\Models\WorkOrderAssignment;
 use App\Models\WorkOrderJobTitle;
 use App\Models\WorkOrderWorkflow;
+use App\Services\ModuleManager;
 use App\Services\TicketMaintenanceService;
 use App\Services\TicketService;
 use App\Services\WorkOrderHandlingService;
@@ -96,7 +100,7 @@ class WorkOrderOperationalScenariosTest extends TestCase
         ]);
     }
 
-    public function test_non_repair_final_approval_only_appears_after_start_and_reporter_acknowledgement(): void
+    private function workflowContext(): array
     {
         $this->seed(RoleSeeder::class);
         $unit = G001M001Unit::query()->create(['name' => 'SMP Approval Terpisah']);
@@ -133,6 +137,13 @@ class WorkOrderOperationalScenariosTest extends TestCase
             'ticket_category_id' => TicketCategory::query()->where('slug', 'maintenance_building')->firstOrFail()->id,
             'location' => 'Lantai Dua', 'description' => 'Plafon retak dan tidak ekonomis untuk diperbaiki.',
         ]);
+
+        return [$ticket, $reporter, $manager, $closer, $finalTitle, $unit];
+    }
+
+    public function test_non_repair_final_approval_only_appears_after_start_and_reporter_acknowledgement(): void
+    {
+        [$ticket, $reporter, $manager, $closer] = $this->workflowContext();
         $h = app(WorkOrderHandlingService::class);
         $w = app(WorkOrderWorkflowService::class);
         $h->recordPlan($ticket, $manager, 'replace', null, null, null,
@@ -148,6 +159,75 @@ class WorkOrderOperationalScenariosTest extends TestCase
         $h->closeNoRepair($ticket, $closer, 'Disahkan untuk tindak lanjut penggantian aset.');
         $this->assertSame('closed', $ticket->fresh()->status);
         $this->assertNull($ticket->fresh()->maintenance->work_finished_at);
+    }
+
+    public function test_admin_can_reassign_pending_no_repair_final_approval(): void
+    {
+        [$ticket, $reporter, $manager, $closer, $finalTitle, $unit] = $this->workflowContext();
+        $admin = User::factory()->create();
+        $admin->assignRole(config('role.admin'));
+        $replacement = User::factory()->create();
+        WorkOrderAssignment::query()->create([
+            'user_id' => $replacement->id, 'work_order_job_title_id' => $finalTitle->id,
+            'g001_m001_unit_id' => $unit->id,
+        ]);
+        $handling = app(WorkOrderHandlingService::class);
+        $workflow = app(WorkOrderWorkflowService::class);
+        $handling->recordPlan($ticket, $manager, 'replace', null, null, null,
+            'Penggantian panel lebih aman daripada servis.');
+        $final = $workflow->next($ticket, 'final');
+        $reason = 'Pengesah awal tidak dapat bertugas hari ini.';
+        $this->denies(fn () => $workflow->reassign($final, $admin, $replacement, $reason));
+        $handling->acknowledgeNoRepair($ticket, $reporter);
+        $workflow->decide($workflow->next($ticket, 'start'), $manager, true, 'Usulan penggantian disetujui.');
+        WorkOrderAssignment::query()->where('user_id', $closer->id)->sole()->update(['is_active' => false]);
+
+        Livewire::actingAs($admin)->test(ViewTicket::class, ['record' => $ticket->id])
+            ->callAction('reassignWorkOrderApproval', ['replacement_id' => $replacement->id, 'reason' => $reason])
+            ->assertHasNoActionErrors();
+        $final->refresh();
+        $this->assertSame([$replacement->id], $final->candidate_user_ids);
+        $this->assertFalse($workflow->canDecide($final, $closer));
+        $page = Livewire::actingAs($replacement)->test(ViewTicket::class, ['record' => $ticket->id]);
+        $page->callAction('workOrderApproval', ['decision' => 'approve', 'notes' => 'Penggantian disahkan.'])
+            ->assertHasNoActionErrors();
+        $url = TicketResource::getUrl('view', ['record' => $ticket]);
+        $this->actingAs($replacement)->get($url)->assertOk();
+        $otherUnit = G001M001Unit::query()->create(['name' => 'Unit dengan pengesah berbeda']);
+        $outsideCloser = User::factory()->create();
+        WorkOrderAssignment::query()->create([
+            'user_id' => $outsideCloser->id, 'work_order_job_title_id' => $finalTitle->id,
+            'g001_m001_unit_id' => $otherUnit->id,
+        ]);
+        $this->actingAs($outsideCloser)->get($url)->assertNotFound();
+        $this->actingAs($replacement);
+        $page->assertActionVisible('closeWithoutRepair')
+            ->callAction('closeWithoutRepair', ['notes' => 'Disahkan untuk tindak lanjut penggantian aset.'])
+            ->assertHasNoActionErrors()
+            ->assertRedirect(TicketResource::getUrl('index'));
+        $this->get($url)->assertNotFound();
+        $this->assertSame('closed', $ticket->fresh()->status);
+        $this->assertDatabaseHas('ticket_events', [
+            'ticket_id' => $ticket->id, 'action' => 'work_order_approver_reassigned', 'actor_id' => $admin->id,
+        ]);
+    }
+
+    public function test_deferred_plan_can_be_updated_before_start_approval(): void
+    {
+        [$ticket, , $manager] = $this->workflowContext();
+        $handling = app(WorkOrderHandlingService::class);
+        $workflow = app(WorkOrderWorkflowService::class);
+        $handling->recordPlan($ticket, $manager, 'defer', null, null, null, 'Menunggu pengamanan lokasi dahulu.');
+        $approval = $workflow->next($ticket, 'start');
+
+        $this->denies(fn () => $workflow->decide($approval, $manager, true, 'Belum siap diproses.'));
+        $this->assertSame('pending', $approval->fresh()->status);
+        $this->assertFalse($ticket->events()->where('action', 'work_order_approval_granted')->exists());
+
+        $handling->recordPlan($ticket, $manager, 'repair', 'internal', null, null,
+            'Lokasi sudah aman untuk memulai perbaikan.');
+        $workflow->decide($approval, $manager, true, 'Rencana perbaikan disetujui.');
+        $this->assertSame('approved', $approval->fresh()->status);
     }
 
     public function test_mixed_stock_and_purchase_qc_must_be_issued_before_resuming_work(): void
@@ -277,5 +357,39 @@ class WorkOrderOperationalScenariosTest extends TestCase
             ])->assertHasNoTableActionErrors();
 
         $this->assertSame('approved', $order->fresh()->status);
+    }
+
+    public function test_open_material_components_recheck_module_access_for_superadmin(): void
+    {
+        $d = $this->context();
+        $this->start($d);
+        $materials = app(WorkOrderMaterialsService::class);
+        $line = $materials->addRequirement($d['ticket'], $d['technician'], 'Papan plafon', 'lembar', 2);
+        $order = $materials->requestPurchase($line, $d['technician'], 1, 'Stok gudang tidak mencukupi.');
+        $admin = User::factory()->create();
+        $admin->assignRole(config('role.admin'));
+        $this->actingAs($admin);
+        $ticketUrl = TicketResource::getUrl('view', ['record' => $d['ticket']]);
+        $this->get($ticketUrl)->assertOk();
+
+        $params = ['ownerRecord' => $d['ticket']->fresh(), 'pageClass' => ViewTicket::class];
+        $lines = Livewire::test(TicketWorkOrderMaterialsRelationManager::class, $params)
+            ->assertCanSeeTableRecords([$line]);
+        $orders = Livewire::test(TicketWorkOrderMaterialOrdersRelationManager::class, $params)
+            ->assertCanSeeTableRecords([$order]);
+        $list = Livewire::test(ListTickets::class)->assertCanSeeTableRecords([$d['ticket']]);
+        $tasks = Livewire::test(TugasTeknisi::class)->assertOk();
+        $modules = app(ModuleManager::class);
+
+        $modules->save($admin, ['work_orders' => false]);
+        $this->get($ticketUrl)->assertNotFound();
+        $lines->call('$refresh')->assertForbidden();
+        $orders->call('$refresh')->assertForbidden();
+
+        $modules->save($admin, ['tickets' => false]);
+        $list->call('$refresh')->assertForbidden();
+        $tasks->call('$refresh')->assertForbidden();
+        $this->assertDatabaseCount('work_order_material_lines', 1);
+        $this->assertDatabaseCount('work_order_material_orders', 1);
     }
 }

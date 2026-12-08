@@ -13,10 +13,14 @@ use App\Filament\Widgets\TechnicianTaskStats;
 use App\Filament\Widgets\TicketAttentionWidget;
 use App\Models\G001M001Unit;
 use App\Models\G002M003ItemManagement;
+use App\Models\G008M018Driver;
 use App\Models\Ticket;
 use App\Models\TicketCategory;
 use App\Models\TicketTeamMember;
 use App\Models\User;
+use App\Models\WorkOrderAssignment;
+use App\Models\WorkOrderJobTitle;
+use App\Services\ModuleManager;
 use Database\Seeders\RoleSeeder;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -63,6 +67,7 @@ class RoleDashboardTest extends TestCase
         $this->actingAs($this->user(config('role.sarpras')))->get('/admin')->assertOk()
             ->assertSee('Ajukan Peminjaman')->assertSee('Peminjaman Saya')
             ->assertSee('Lihat Jadwal')->assertSee('Laporan Kerusakan')
+            ->assertSee('Pantau Laporan')
             ->assertSee('Perlu Tindakan Anda')->assertSee('Lihat pemantauan aset')->assertDontSee('Prioritas Reservasi Aset')
             ->assertDontSee('Filter Dasbor')->assertDontSee('Ringkasan Pengajuan')
             ->assertDontSee('Komposisi Status')->assertDontSee('Cari menu');
@@ -80,6 +85,20 @@ class RoleDashboardTest extends TestCase
             $this->get(RingkasanPeminjaman::getUrl())->assertOk()->assertSee('Ringkasan Pengajuan');
             $this->get(SemuaMenu::getUrl())->assertOk()->assertSee('Cari menu');
         }
+    }
+
+    public function test_loan_dashboard_uses_accessible_destinations_when_reports_are_disabled(): void
+    {
+        app(ModuleManager::class)->save($this->user(config('role.admin')), ['reports' => false]);
+        $this->actingAs($this->user(config('role.sarpras')));
+
+        // The in-process kernel retains the admin panel's Chatify render hook after boot.
+        $this->get('/')->assertOk()->assertSee('Jadwal Peminjaman');
+        $this->get('/admin')->assertOk()
+            ->assertSee('Perlu Tindakan Anda')->assertSee('Buka daftar peminjaman')->assertSee('Lihat Jadwal')
+            ->assertDontSee('Lihat pemantauan aset')->assertDontSee('Ringkasan Peminjaman');
+        $this->get('/admin/peminjaman-saya')->assertOk();
+        $this->get('/admin/ringkasan-peminjaman')->assertForbidden();
     }
 
     public function test_technician_dashboard_contains_only_own_work_and_cannot_open_loan_tools(): void
@@ -102,7 +121,7 @@ class RoleDashboardTest extends TestCase
         $management = G002M003ItemManagement::query()->create(['name' => 'Pengelola Uji']);
         $management->users()->attach($manager);
         $this->actingAs($manager)->get('/admin')->assertOk()->assertSee('Peminjaman Dikelola')
-            ->assertSee('Perlu Tindakan Anda')->assertDontSee('Ajukan Peminjaman');
+            ->assertSee('Perlu Tindakan Anda')->assertSee('Pantau Laporan')->assertDontSee('Ajukan Peminjaman');
         $this->get('/admin/peminjaman-cepat')->assertForbidden();
         $this->get('/admin/ringkasan-peminjaman')->assertOk();
     }
@@ -142,6 +161,44 @@ class RoleDashboardTest extends TestCase
         $foreign->update(['assigned_to' => $other->id]);
         Livewire::actingAs($technician)->test(TicketAttentionWidget::class)
             ->assertCanSeeTableRecords([$own])->assertCanNotSeeTableRecords([$foreign]);
+    }
+
+    public function test_team_lead_shortcut_opens_the_team_tab_without_extending_ticket_scope(): void
+    {
+        $lead = $this->technician();
+        $child = $this->user();
+        TicketTeamMember::query()->create([
+            'user_id' => $child->id, 'supervisor_user_id' => $lead->id, 'team_name' => 'Pemeliharaan',
+            'team_type' => 'field', 'position' => 'technician', 'is_active' => true,
+        ]);
+        $ownTicket = $this->workTicket($lead);
+        $teamTicket = $this->workTicket($child);
+        $outsideTicket = $this->workTicket($this->technician());
+        $teamUrl = TicketResource::getUrl(parameters: ['activeTab' => 'team']);
+
+        $this->actingAs($lead)->get('/admin')->assertOk()
+            ->assertSee('Tugas Tim Saya')->assertSeeHtml('href="'.e($teamUrl).'"')->assertDontSee($teamTicket->number);
+        $this->get($teamUrl)->assertOk()->assertSee($teamTicket->number)
+            ->assertDontSee($ownTicket->number)->assertDontSee($outsideTicket->number);
+        $this->actingAs($child)->get('/admin')->assertOk()->assertDontSee('Tugas Tim Saya');
+    }
+
+    public function test_driver_guidance_respects_existing_panel_and_loan_access(): void
+    {
+        $driver = $this->user();
+        G008M018Driver::query()->create(['user_id' => $driver->id, 'sim_type' => 'A', 'sim_number' => 'UJI-DRIVER']);
+        $this->actingAs($driver)->get('/admin')->assertForbidden();
+
+        $assignment = WorkOrderAssignment::query()->create([
+            'user_id' => $driver->id,
+            'work_order_job_title_id' => WorkOrderJobTitle::query()->create(['name' => 'Pengemudi Uji'])->id,
+        ]);
+        $this->get('/admin')->assertOk()->assertSee('Hubungi petugas Fasilitas untuk jadwal dan perubahan penugasan kendaraan.')
+            ->assertDontSee('Peminjaman Dikelola')->assertDontSee('Tugas Tim Saya');
+        $this->get('/admin/peminjaman-saya')->assertForbidden();
+
+        $assignment->update(['is_active' => false]);
+        $this->get('/admin')->assertForbidden();
     }
 
     public function test_navigation_groups_are_native_collapsible_and_all_old_urls_are_registered(): void

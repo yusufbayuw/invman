@@ -7,6 +7,7 @@ use App\Filament\Widgets\DashboardShortcuts;
 use App\Filament\Widgets\QuickActionsWidget;
 use App\Filament\Widgets\TechnicianTaskStats;
 use App\Filament\Widgets\TicketAttentionWidget;
+use App\Models\G008M018Driver;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Pages\Dashboard as BaseDashboard;
@@ -26,8 +27,9 @@ class Dashboard extends BaseDashboard
             $user?->isFacility() => 'Mulai pinjaman, laporkan kerusakan, atau tindak lanjuti persetujuan dan serah terima.',
             $user?->isSarpras() => 'Ajukan dan tindak lanjuti kebutuhan unit Anda.',
             $user?->isAssetManager() => 'Tindak lanjuti peminjaman dan kerusakan aset yang Anda kelola.',
-            ! TugasTeknisi::canAccess() => 'Tinjau laporan dan persetujuan dalam kewenangan Anda.',
-            default => 'Lihat tugas Anda, dokumentasikan pekerjaan, dan kirim hasil perbaikan.',
+            TugasTeknisi::canAccess() => 'Lihat tugas Anda, dokumentasikan pekerjaan, dan kirim hasil perbaikan.',
+            $user && G008M018Driver::query()->where('user_id', $user->id)->exists() => 'Hubungi petugas Fasilitas untuk jadwal dan perubahan penugasan kendaraan.',
+            default => 'Tinjau laporan dan persetujuan dalam kewenangan Anda.',
         };
     }
 

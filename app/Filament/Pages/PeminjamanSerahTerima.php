@@ -89,7 +89,7 @@ class PeminjamanSerahTerima extends Page implements HasForms
         $common = [
             Forms\Components\FileUpload::make('proof_path')
                 ->label('Bukti serah-terima (opsional)')
-                ->directory('loan-return-receipts')
+                ->disk('local')->visibility('private')->directory('loan-return-receipts')
                 ->maxSize(5120),
             Forms\Components\Textarea::make('receipt_notes')
                 ->label('Catatan serah-terima')
@@ -111,7 +111,7 @@ class PeminjamanSerahTerima extends Page implements HasForms
                             ->required(fn (Forms\Get $get): bool => ! $get('is_ok')),
                         Forms\Components\FileUpload::make('photo')
                             ->label('Foto kondisi')->image()
-                            ->directory('loan-return-checklists')->maxSize(5120),
+                            ->disk('local')->visibility('private')->directory('loan-return-checklists')->maxSize(5120),
                     ])
                     ->addable(false)->deletable(false)->reorderable(false)
                     ->columns(2)->columnSpanFull(),
@@ -127,7 +127,7 @@ class PeminjamanSerahTerima extends Page implements HasForms
                 ->required(fn (Forms\Get $get): bool => ! $get('is_ok')),
             Forms\Components\FileUpload::make('photo')
                 ->label('Foto kondisi')->image()
-                ->directory('loan-return-checklists')->maxSize(5120),
+                ->disk('local')->visibility('private')->directory('loan-return-checklists')->maxSize(5120),
             ...($this->type === 'vehicle' ? [
                 Forms\Components\TextInput::make('return_odometer')
                     ->label('Kilometer akhir (opsional)')->integer()->minValue(0),
@@ -142,7 +142,7 @@ class PeminjamanSerahTerima extends Page implements HasForms
         $common = [
             Forms\Components\FileUpload::make('proof_path')
                 ->label('Bukti kondisi/serah-terima (opsional)')
-                ->directory('loan-checkout-receipts')->maxSize(5120),
+                ->disk('local')->visibility('private')->directory('loan-checkout-receipts')->maxSize(5120),
             Forms\Components\Textarea::make('receipt_notes')
                 ->label('Catatan penyerahan awal')->maxLength(2000)->columnSpanFull(),
         ];
@@ -162,7 +162,7 @@ class PeminjamanSerahTerima extends Page implements HasForms
                             ->required(fn (Forms\Get $get): bool => ! $get('is_ok')),
                         Forms\Components\FileUpload::make('photo')
                             ->label('Foto kondisi')->image()
-                            ->directory('loan-checkout-checklists')->maxSize(5120),
+                            ->disk('local')->visibility('private')->directory('loan-checkout-checklists')->maxSize(5120),
                     ])
                     ->addable(false)->deletable(false)->reorderable(false)
                     ->columns(2)->columnSpanFull(),
@@ -178,7 +178,7 @@ class PeminjamanSerahTerima extends Page implements HasForms
                 ->required(fn (Forms\Get $get): bool => ! $get('is_ok')),
             Forms\Components\FileUpload::make('photo')
                 ->label('Foto kondisi awal')->image()
-                ->directory('loan-checkout-checklists')->maxSize(5120),
+                ->disk('local')->visibility('private')->directory('loan-checkout-checklists')->maxSize(5120),
             ...($this->type === 'vehicle' ? [
                 Forms\Components\TextInput::make('checkout_odometer')
                     ->label('Kilometer awal (opsional)')

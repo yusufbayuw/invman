@@ -3,12 +3,17 @@
 namespace App\Filament\Resources;
 
 use App\Filament\Resources\TicketResource\Pages;
+use App\Filament\Support\TicketWorkForms;
 use App\Models\Ticket;
 use App\Models\TicketTeamMember;
 use App\Models\TicketCategory;
 use App\Models\User;
+use App\Models\WorkOrderConsultation;
 use App\Services\TicketService;
 use App\Services\TicketVisibility;
+use App\Services\WorkOrderConsultationService;
+use App\Services\WorkOrderIntakeService;
+use App\Services\WorkOrderWorkflowService;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Infolists;
@@ -40,14 +45,17 @@ class TicketResource extends Resource
 
     public static function canViewAny(): bool
     {
-        if (! static::moduleEnabled()) {
+        $user = auth()->user();
+        if (! $user?->is_enabled || ! static::moduleEnabled()) {
             return false;
         }
 
-        return (auth()->user()?->is_enabled && (auth()->user()->isSarpras() || auth()->user()->isFacility() || auth()->user()->isAssetManager()))
-            || (auth()->user()?->ticketTeamMember()->where('is_active', true)->exists() ?? false)
-            || (app(\App\Services\ModuleManager::class)->enabled('work_orders') && (auth()->user()?->workOrderAssignments()->where('is_active', true)->whereHas('jobTitle', fn ($query) => $query->where('is_active', true))->exists() ?? false))
-            || (auth()->check() && app(\App\Services\WorkOrderWorkflowService::class)->scopeEligibleCandidates(\App\Models\WorkOrderApproval::query(), auth()->user())->exists());
+        return $user->isSarpras() || $user->isFacility() || $user->isAssetManager()
+            || $user->ticketTeamMember()->where('is_active', true)->exists()
+            || (app(\App\Services\ModuleManager::class)->enabled('work_orders') && $user->workOrderAssignments()
+                ->where('is_active', true)->whereHas('jobTitle', fn ($query) => $query->where('is_active', true))->exists())
+            || app(\App\Services\WorkOrderWorkflowService::class)
+                ->scopeEligibleCandidates(\App\Models\WorkOrderApproval::query(), $user)->exists();
     }
 
     public static function canCreate(): bool { return app(TicketService::class)->canCreate(auth()->user()); }
@@ -183,10 +191,7 @@ class TicketResource extends Resource
                         ->dehydrated(fn (Forms\Get $get): bool => (bool) $get('link_asset'))
                         ->columns(2)->columnSpanFull(),
                     Forms\Components\Hidden::make('title'),
-                    Forms\Components\FileUpload::make('files')->label('Foto kerusakan (opsional)')
-                        ->multiple()->maxFiles(3)->maxSize(5120)
-                        ->acceptedFileTypes(['image/jpeg','image/png','application/pdf'])
-                        ->disk('local')->directory('tickets/attachments')->visibility('private')
+                    TicketWorkForms::attachments('Foto kerusakan (opsional)')
                         ->columnSpanFull(),
                 ])->columns(2),
         ]);
@@ -280,6 +285,65 @@ class TicketResource extends Resource
                     Infolists\Components\TextEntry::make('maintenance.final_approved_at')->label('Pengesahan akhir')->dateTime()->placeholder('-'),
                     Infolists\Components\TextEntry::make('maintenance.asset_released_at')->label('Dinyatakan layak pakai')->dateTime()->placeholder('Belum'),
                 ])->columns(2)->collapsible(),
+            Infolists\Components\Section::make('Tindak Lanjut RKA')
+                ->visible(fn (Ticket $record) => $record->budgetBacklogEnabled()
+                    && (app(\App\Services\WorkOrderBacklogService::class)->source($record) !== null
+                        || $record->workOrderBacklogs()->exists()))
+                ->schema([
+                    Infolists\Components\TextEntry::make('rka_followup')->hiddenLabel()
+                        ->state(fn (Ticket $record) => $record->workOrderBacklogs()->whereIn('status', ['open', 'submitted', 'review_required'])->exists()
+                            ? 'Tindak lanjut dicatat terpisah dari status tiket. Petugas berwenang dapat membuka menu Backlog RKA.'
+                            : 'Periksa kebutuhan tindak lanjut dan anggaran; penutupan tanpa kelayakan tidak berarti masalah terselesaikan.')
+                        ->columnSpanFull(),
+                ]),
+            Infolists\Components\Section::make('Pelaksanaan dan QC V4')
+                ->visible(fn (Ticket $record) => $record->executionQcEnabled())
+                ->schema([
+                    Infolists\Components\TextEntry::make('execution_summary')->label('Tahap pelaksanaan')
+                        ->state(fn (Ticket $record) => app(\App\Services\WorkOrderExecutionService::class)->summary($record))->columnSpanFull(),
+                    Infolists\Components\TextEntry::make('maintenance.execution_acknowledged_at')->label('Diketahui Supervisor & Manajer')
+                        ->dateTime()->placeholder('Belum lengkap'),
+                ]),
+            Infolists\Components\Section::make('Penerimaan & Penilaian Awal')
+                ->visible(fn (Ticket $record): bool => $record->usesAdvancedWorkflow() && $record->maintenance !== null)
+                ->schema([
+                    Infolists\Components\TextEntry::make('intake_configuration')->hiddenLabel()
+                        ->state('Jabatan penanggung jawab belum ditetapkan pada versi alur tiket ini.')
+                        ->visible(fn (Ticket $record): bool => $record->status === 'open' && ! $record->workOrderIntake
+                            && ! app(WorkOrderWorkflowService::class)->configuredDispositionAuthority($record))
+                        ->columnSpanFull(),
+                    Infolists\Components\TextEntry::make('workOrderIntake.receiver.name')->label('Diterima oleh')->placeholder('Belum diterima'),
+                    Infolists\Components\TextEntry::make('workOrderIntake.received_at')->label('Diterima pada')->dateTime()->placeholder('-'),
+                    Infolists\Components\RepeatableEntry::make('workOrderAssessments')->label('Riwayat penilaian')
+                        ->visible(fn (Ticket $record): bool => $record->workOrderIntake !== null)
+                        ->schema([
+                            Infolists\Components\TextEntry::make('version')->label('Versi'),
+                            Infolists\Components\TextEntry::make('recorder.name')->label('Dicatat oleh'),
+                            Infolists\Components\TextEntry::make('recorded_at')->label('Waktu')->dateTime(),
+                            Infolists\Components\TextEntry::make('priority')->label('Prioritas triase')->badge()
+                                ->formatStateUsing(fn (string $state): string => WorkOrderIntakeService::PRIORITIES[$state]),
+                            Infolists\Components\TextEntry::make('estimated_cost')->label('Perkiraan biaya (Rp)')->placeholder('Belum diketahui'),
+                            Infolists\Components\TextEntry::make('estimated_work')->label('Perkiraan pekerjaan')->placeholder('-'),
+                            Infolists\Components\TextEntry::make('diagnosis')->label('Diagnosis')->columnSpanFull(),
+                            Infolists\Components\TextEntry::make('observations')->label('Temuan pemeriksaan')->placeholder('-')->columnSpanFull(),
+                        ])->columns(3)->columnSpanFull(),
+                ])->columns(2)->collapsible(),
+            Infolists\Components\Section::make('Pendapat Teknis')
+                ->visible(fn (Ticket $record): bool => app(WorkOrderConsultationService::class)->canManage($record, auth()->user())
+                    && $record->workOrderConsultations()->exists())
+                ->schema([
+                    Infolists\Components\RepeatableEntry::make('workOrderConsultations')->hiddenLabel()->schema([
+                        Infolists\Components\TextEntry::make('participant.name')->label('Peserta'),
+                        Infolists\Components\TextEntry::make('due_at')->label('Tenggat')->dateTime(),
+                        Infolists\Components\TextEntry::make('status')->label('Status')->badge()
+                            ->formatStateUsing(fn (string $state): string => WorkOrderConsultation::STATUS_LABELS[$state]),
+                        Infolists\Components\TextEntry::make('question')->label('Pertanyaan')->columnSpanFull(),
+                        Infolists\Components\TextEntry::make('responded_at')->label('Dijawab pada')->dateTime()->placeholder('-'),
+                        Infolists\Components\TextEntry::make('answer')->label('Jawaban')->placeholder('-')->columnSpanFull(),
+                        Infolists\Components\TextEntry::make('evidence_reference')->label('Referensi bukti')->placeholder('-')->columnSpanFull(),
+                        Infolists\Components\TextEntry::make('withdrawal_reason')->label('Alasan ditarik')->placeholder('-')->columnSpanFull(),
+                    ])->columns(3),
+                ])->collapsible(),
             Infolists\Components\Section::make('Keputusan Penanganan')
                 ->visible(fn ($record): bool => $record->handlingPlan !== null)
                 ->description('Keputusan administratif terpisah dari hasil kerja teknisi; penggantian bukan hasil pekerjaan.')
@@ -296,6 +360,7 @@ class TicketResource extends Resource
                         }),
                     Infolists\Components\TextEntry::make('handlingPlan.vendor_name')->label('Vendor')->placeholder('-'),
                     Infolists\Components\TextEntry::make('handlingPlan.vendor_scope')->label('Lingkup servis')->placeholder('-'),
+                    Infolists\Components\TextEntry::make('handlingPlan.version')->label('Versi keputusan')->placeholder('-'),
                     Infolists\Components\TextEntry::make('handlingPlan.reason')->label('Dasar keputusan')->columnSpanFull(),
                     Infolists\Components\TextEntry::make('handlingPlan.acknowledged_at')->label('Diketahui pelapor')->dateTime()->placeholder('-'),
                     Infolists\Components\TextEntry::make('handlingPlan.vendor_reference')->label('Dokumen penyerahan vendor')->placeholder('-'),
@@ -336,6 +401,9 @@ class TicketResource extends Resource
                     ])->columns(3),
                     Infolists\Components\RepeatableEntry::make('workOrderRevisions')->label('Pengiriman ulang')->schema([
                         Infolists\Components\TextEntry::make('revision')->label('Revisi'),
+                        Infolists\Components\TextEntry::make('target')->label('Bagian yang direvisi')
+                            ->state(fn ($record): string => $record->target === 'plan' ? 'Rencana penanganan'
+                                : ($record->checkpoint === 'start' ? 'Laporan' : 'Hasil pekerjaan')),
                         Infolists\Components\TextEntry::make('actor.name')->label('Dikirim oleh'),
                         Infolists\Components\TextEntry::make('created_at')->label('Waktu')->dateTime(),
                         Infolists\Components\TextEntry::make('reason')->label('Penjelasan perbaikan')->columnSpanFull(),
@@ -450,6 +518,8 @@ class TicketResource extends Resource
             \App\Filament\Resources\RelationManagers\TicketWorkOrderEstimatesRelationManager::class,
             \App\Filament\Resources\RelationManagers\TicketWorkOrderMaterialsRelationManager::class,
             \App\Filament\Resources\RelationManagers\TicketWorkOrderMaterialOrdersRelationManager::class,
+            \App\Filament\Resources\RelationManagers\TicketExecutionResultsRelationManager::class,
+            \App\Filament\Resources\RelationManagers\TicketExecutionProgressRelationManager::class,
             \App\Filament\Resources\RelationManagers\TicketWorkOrderRevisionsRelationManager::class,
             \App\Filament\Resources\RelationManagers\TicketWorkOrderApprovalHistoryRelationManager::class,
             \App\Filament\Resources\RelationManagers\TicketEventsRelationManager::class,

@@ -4,6 +4,7 @@ namespace App\Filament\Resources\TicketResource\Pages;
 
 use App\Filament\Resources\TicketResource;
 use App\Filament\Support\TicketWorkForms;
+use App\Models\Ticket;
 use App\Models\TicketTeamMember;
 use App\Models\User;
 use App\Models\WorkOrderApproval;
@@ -11,8 +12,10 @@ use App\Services\HierarchyOverrideService;
 use App\Services\TicketMaintenanceService;
 use App\Services\TicketService;
 use App\Services\TicketVisibility;
+use App\Services\WorkOrderConsultationService;
 use App\Services\WorkOrderEstimateService;
 use App\Services\WorkOrderHandlingService;
+use App\Services\WorkOrderIntakeService;
 use App\Services\WorkOrderRevisionService;
 use App\Services\WorkOrderWorkflowService;
 use Filament\Actions;
@@ -51,21 +54,16 @@ class ViewTicket extends ViewRecord
                 ->label('Tambah Komentar')->icon('heroicon-o-chat-bubble-left-right')
                 ->form([
                     Forms\Components\Textarea::make('body')->label('Komentar')->required()->minLength(2)->maxLength(10000),
-                    Forms\Components\FileUpload::make('files')->label('Foto/PDF (opsional)')
-                        ->multiple()->maxFiles(3)->maxSize(5120)
-                        ->acceptedFileTypes(['image/jpeg', 'image/png', 'application/pdf'])
-                        ->disk('local')->directory('tickets/attachments')->visibility('private'),
+                    TicketWorkForms::attachments('Foto/PDF (opsional)'),
                     Forms\Components\Toggle::make('internal')->label('Catatan khusus pengelola')
                         ->visible(fn (): bool => $this->getRecord()->maintenance === null
                     && app(TicketVisibility::class)->canManage(auth()->user(), $this->getRecord())),
                 ])
                 ->action(function (array $data): void {
-                    $comment = app(TicketService::class)->comment(
+                    app(TicketService::class)->comment(
                         $this->getRecord(), auth()->user(), $data['body'], (bool) ($data['internal'] ?? false),
+                        $data['files'] ?? [],
                     );
-                    if (filled($data['files'] ?? [])) {
-                        app(TicketService::class)->attach($this->getRecord(), auth()->user(), array_values($data['files']), $comment);
-                    }
                     Notification::make()->title('Komentar ditambahkan')->success()->send();
                 }),
             Actions\Action::make('linkAsset')
@@ -81,14 +79,83 @@ class ViewTicket extends ViewRecord
                     );
                     Notification::make()->title('Inventaris berhasil dihubungkan')->success()->send();
                 }),
+            Actions\Action::make('receiveWorkOrder')
+                ->label('Terima Laporan Kerusakan')->icon('heroicon-o-inbox-arrow-down')
+                ->visible(fn (): bool => app(WorkOrderIntakeService::class)->canReceive($this->getRecord(), auth()->user()))
+                ->requiresConfirmation()
+                ->modalDescription('Nama Anda akan tercatat sebagai penerima dan penanggung jawab penilaian awal.')
+                ->action(function (): void {
+                    app(WorkOrderIntakeService::class)->receive($this->getRecord(), auth()->user());
+                    Notification::make()->title('Penerimaan laporan tercatat')->success()->send();
+                }),
+            Actions\Action::make('assessWorkOrder')
+                ->label('Catat Penilaian Awal')->icon('heroicon-o-clipboard-document-check')
+                ->visible(fn (): bool => app(WorkOrderIntakeService::class)->canAssess($this->getRecord(), auth()->user()))
+                ->fillForm(function (): array {
+                    $ticket = $this->getRecord();
+                    $latest = $ticket->workOrderAssessments()->orderByDesc('version')->first();
+
+                    return ['expected_version' => $latest?->version ?? 0]
+                        + ($latest?->only(['priority', 'diagnosis', 'observations', 'estimated_work', 'estimated_cost'])
+                            ?? ['priority' => $ticket->priority]);
+                })
+                ->form([
+                    Forms\Components\Hidden::make('expected_version')->required(),
+                    Forms\Components\Select::make('priority')->label('Prioritas triase')
+                        ->options(WorkOrderIntakeService::PRIORITIES)->required(),
+                    Forms\Components\Textarea::make('diagnosis')->label('Diagnosis awal')->required()->minLength(10)->maxLength(10000),
+                    Forms\Components\Textarea::make('observations')->label('Temuan pemeriksaan')->maxLength(10000),
+                    Forms\Components\Textarea::make('estimated_work')->label('Perkiraan pekerjaan')->maxLength(2000),
+                    Forms\Components\TextInput::make('estimated_cost')->label('Perkiraan biaya (Rp)')
+                        ->regex('/^(0|[1-9][0-9]{0,11})$/D')->helperText('Rupiah bulat. Kosongkan jika belum diketahui.'),
+                ])
+                ->action(function (array $data): void {
+                    app(WorkOrderIntakeService::class)->assess($this->getRecord(), auth()->user(), (int) $data['expected_version'], $data);
+                    Notification::make()->title('Penilaian awal tercatat')->success()->send();
+                }),
+            Actions\Action::make('requestWorkOrderConsultation')
+                ->label('Minta Pendapat Teknis')->icon('heroicon-o-chat-bubble-left-right')
+                ->visible(fn (): bool => app(WorkOrderConsultationService::class)->canRequest($this->getRecord(), auth()->user()))
+                ->form([
+                    Forms\Components\Select::make('participant_id')->label('Pengelola aset dalam unit')->required()->searchable()
+                        ->getSearchResultsUsing(fn (string $search): array => app(WorkOrderConsultationService::class)
+                            ->eligibleParticipants($this->getRecord(), auth()->user())->where('name', 'like', '%'.$search.'%')
+                            ->orderBy('name')->limit(25)->pluck('name', 'id')->all())
+                        ->getOptionLabelUsing(fn ($value): ?string => app(WorkOrderConsultationService::class)
+                            ->eligibleParticipants($this->getRecord(), auth()->user())->whereKey($value)->value('name')),
+                    Forms\Components\Textarea::make('question')->label('Pertanyaan teknis')->required()->minLength(10)->maxLength(2000)
+                        ->helperText('Peserta menerima pertanyaan. Sertakan hanya konteks yang diperlukan untuk menjawab.'),
+                    Forms\Components\DateTimePicker::make('due_at')->label('Tenggat jawaban')->required()
+                        ->format('Y-m-d H:i:s')->seconds(false)->minDate(fn () => now()),
+                ])
+                ->action(function (array $data): void {
+                    app(WorkOrderConsultationService::class)->request(
+                        $this->getRecord(), auth()->user(), (int) $data['participant_id'], $data['question'], $data['due_at'],
+                    );
+                    Notification::make()->title('Permintaan pendapat terkirim')->success()->send();
+                }),
+            Actions\Action::make('withdrawWorkOrderConsultation')
+                ->label('Tarik Permintaan Pendapat')->icon('heroicon-o-x-circle')->color('warning')
+                ->visible(fn (): bool => app(WorkOrderConsultationService::class)->canManage($this->getRecord(), auth()->user())
+                    && $this->getRecord()->workOrderConsultations()->where('status', 'pending')->exists())
+                ->form([
+                    Forms\Components\Select::make('consultation_id')->label('Permintaan yang menunggu')->searchable()->required()
+                        ->options(fn (): array => $this->getRecord()->workOrderConsultations()->where('status', 'pending')->with('participant')
+                            ->get()->mapWithKeys(fn ($row): array => [$row->id => $row->participant->name.' · '.$row->question])->all()),
+                    Forms\Components\Textarea::make('reason')->label('Alasan penarikan')->required()->minLength(10)->maxLength(2000),
+                ])
+                ->action(function (array $data): void {
+                    app(WorkOrderConsultationService::class)->withdraw(
+                        $this->getRecord(), auth()->user(), (int) $data['consultation_id'], $data['reason'],
+                    );
+                    Notification::make()->title('Permintaan telah ditarik')->success()->send();
+                }),
             Actions\Action::make('handlingPlan')
                 ->label('Keputusan Penanganan')->icon('heroicon-o-clipboard-document-list')
-                ->visible(fn (): bool => $this->getRecord()->usesAdvancedWorkflow() && $this->getRecord()->maintenance !== null
-                    && $this->getRecord()->status === 'open'
-                    && ! $this->getRecord()->workOrderApprovals()->where('checkpoint', 'start')
-                        ->where('status', 'approved')->exists()
-                    && app(WorkOrderWorkflowService::class)->canPerform($this->getRecord(), auth()->user(), 'assign'))
+                ->visible(fn (): bool => app(WorkOrderHandlingService::class)
+                    ->canRecordPlan($this->getRecord(), auth()->user()))
                 ->fillForm(fn (): array => [
+                    'plan_version' => $this->getRecord()->handlingPlan?->version ?? 0,
                     'decision' => $this->getRecord()->handlingPlan?->decision ?? 'repair',
                     'execution_mode' => $this->getRecord()->handlingPlan?->execution_mode ?? 'internal',
                     'vendor_name' => $this->getRecord()->handlingPlan?->vendor_name,
@@ -96,43 +163,27 @@ class ViewTicket extends ViewRecord
                     'reason' => $this->getRecord()->handlingPlan?->reason,
                 ])
                 ->form([
-                    Forms\Components\Select::make('decision')->label('Keputusan')->required()->live()
-                        ->options([
-                            'repair' => 'Diperbaiki',
-                            'replace' => 'Rekomendasi penggantian',
-                            'not_repairable' => 'Tidak dapat diperbaiki',
-                            'defer' => 'Penanganan ditunda',
-                        ])
-                        ->helperText('Tidak diperbaiki/diganti menempuh konfirmasi pelapor dan pengesahan administratif.'),
-                    Forms\Components\Select::make('execution_mode')->label('Pelaksana perbaikan')
-                        ->options([
-                            'internal' => 'Teknisi internal',
-                            'external' => 'Servis pihak ketiga',
-                            'hybrid' => 'Gabungan internal dan pihak ketiga',
-                        ])->live()
-                        ->visible(fn (Forms\Get $get): bool => $get('decision') === 'repair')
-                        ->required(fn (Forms\Get $get): bool => $get('decision') === 'repair'),
-                    Forms\Components\TextInput::make('vendor_name')->label('Nama penyedia servis')->maxLength(200)
-                        ->visible(fn (Forms\Get $get): bool => $get('decision') === 'repair'
-                            && in_array($get('execution_mode'), ['external', 'hybrid'], true))
-                        ->required(fn (Forms\Get $get): bool => $get('decision') === 'repair'
-                            && in_array($get('execution_mode'), ['external', 'hybrid'], true)),
-                    Forms\Components\Textarea::make('vendor_scope')->label('Lingkup pekerjaan vendor')
-                        ->minLength(10)->maxLength(5000)
-                        ->visible(fn (Forms\Get $get): bool => $get('decision') === 'repair'
-                            && in_array($get('execution_mode'), ['external', 'hybrid'], true))
-                        ->required(fn (Forms\Get $get): bool => $get('decision') === 'repair'
-                            && in_array($get('execution_mode'), ['external', 'hybrid'], true)),
-                    Forms\Components\Textarea::make('reason')->label('Diagnosis dan alasan keputusan')
-                        ->required()->minLength(10)->maxLength(2000),
+                    Forms\Components\Hidden::make('plan_version')->required(),
+                    ...TicketWorkForms::handlingPlan(),
                 ])
                 ->action(function (array $data): void {
                     app(WorkOrderHandlingService::class)->recordPlan(
                         $this->getRecord(), auth()->user(), $data['decision'],
                         $data['execution_mode'] ?? null, $data['vendor_name'] ?? null,
-                        $data['vendor_scope'] ?? null, $data['reason'],
+                        $data['vendor_scope'] ?? null, $data['reason'], (int) $data['plan_version'],
                     );
                     Notification::make()->title('Keputusan penanganan tersimpan')->success()->send();
+                }),
+            Actions\Action::make('recordRkaBacklog')
+                ->label('Periksa RKA & Catat Tindak Lanjut')->icon('heroicon-o-document-currency-dollar')->color('warning')
+                ->visible(fn () => app(\App\Services\WorkOrderBacklogService::class)->mayRecord($this->getRecord(), auth()->user()))
+                ->fillForm(fn () => app(\App\Services\WorkOrderBacklogService::class)->formData($this->getRecord()))
+                ->form(\App\Filament\Support\WorkOrderBacklogForms::review())
+                ->modalDescription('Catat hasil pemeriksaan berdasarkan dokumen RKA yang sebenarnya. Usulan bukan persetujuan anggaran atau pengadaan. Penanggung jawab tercatat atas nama Anda.')
+                ->action(function (array $data): void {
+                    app(\App\Services\WorkOrderBacklogService::class)->record($this->getRecord(), auth()->user(),
+                        $data['source_key'], (int) $data['expected_version'], $data);
+                    Notification::make()->title('Pemeriksaan anggaran dan usulan tindak lanjut tercatat')->success()->send();
                 }),
             Actions\Action::make('acknowledgeNoRepair')
                 ->label('Ketahui Keputusan Tidak Diperbaiki')->icon('heroicon-o-information-circle')
@@ -143,8 +194,18 @@ class ViewTicket extends ViewRecord
                     && $this->getRecord()->reporter_id === auth()->id())
                 ->requiresConfirmation()
                 ->modalDescription('Ini adalah konfirmasi mengetahui keputusan. Bukan bukti pekerjaan perbaikan telah selesai.')
-                ->action(fn () => app(WorkOrderHandlingService::class)
-                    ->acknowledgeNoRepair($this->getRecord(), auth()->user())),
+                ->fillForm(fn (): array => [
+                    'plan_version' => $this->getRecord()->handlingPlan?->version,
+                    'plan_decision' => TicketWorkForms::DECISIONS[$this->getRecord()->handlingPlan?->decision] ?? null,
+                    'plan_reason' => $this->getRecord()->handlingPlan?->reason,
+                ])
+                ->form([
+                    Forms\Components\Hidden::make('plan_version')->required(),
+                    Forms\Components\TextInput::make('plan_decision')->label('Keputusan')->disabled()->dehydrated(false),
+                    Forms\Components\Textarea::make('plan_reason')->label('Dasar keputusan')->disabled()->dehydrated(false),
+                ])
+                ->action(fn (array $data) => app(WorkOrderHandlingService::class)
+                    ->acknowledgeNoRepair($this->getRecord(), auth()->user(), (int) $data['plan_version'])),
             Actions\Action::make('closeWithoutRepair')
                 ->label('Sahkan Penutupan Tanpa Perbaikan')->icon('heroicon-o-shield-check')->color('warning')
                 ->visible(fn (): bool => $this->getRecord()->usesAdvancedWorkflow() && $this->getRecord()->status === 'open'
@@ -157,8 +218,11 @@ class ViewTicket extends ViewRecord
                         ->required()->minLength(10)->maxLength(2000),
                 ])
                 ->requiresConfirmation()
-                ->action(fn (array $data) => app(WorkOrderHandlingService::class)
-                    ->closeNoRepair($this->getRecord(), auth()->user(), $data['notes'])),
+                ->action(function (array $data, Actions\Action $action): void {
+                    $ticket = $this->getRecord();
+                    app(WorkOrderHandlingService::class)->closeNoRepair($ticket, auth()->user(), $data['notes']);
+                    $this->redirectIfOutsideScope($ticket, $action);
+                }),
             Actions\Action::make('vendorDispatch')
                 ->label('Serahkan Servis ke Vendor')->icon('heroicon-o-truck')->color('info')
                 ->visible(fn (): bool => $this->getRecord()->usesAdvancedWorkflow() && $this->getRecord()->maintenance?->approved_at !== null
@@ -300,12 +364,7 @@ class ViewTicket extends ViewRecord
                         ->decide($step, auth()->user(), $data['decision'] === 'approve', $data['notes'] ?? null,
                             filled($data['estimate_id'] ?? null) ? (int) $data['estimate_id'] : null);
                     Notification::make()->title('Keputusan Work Order dicatat')->success()->send();
-                    // An approver-only user's pending scope ends with this decision.
-                    // Redirect before Livewire renders the now-inaccessible record.
-                    if (! app(TicketVisibility::class)->canView(auth()->user(), $ticket)) {
-                        $this->redirect(TicketResource::getUrl('index'));
-                        $action->halt();
-                    }
+                    $this->redirectIfOutsideScope($ticket, $action);
                 }),
             Actions\Action::make('overrideWorkOrderApproval')
                 ->label('Override Persetujuan')->icon('heroicon-o-shield-exclamation')->color('warning')
@@ -383,6 +442,39 @@ class ViewTicket extends ViewRecord
                     $this->getRecord()->refresh();
                     Notification::make()->title('Pekerjaan dikembalikan untuk perbaikan')->success()->send();
                 }),
+            Actions\Action::make('reviseWorkOrderDisposition')
+                ->label('Revisi Keputusan Penanganan')->icon('heroicon-o-arrow-path')->color('warning')
+                ->visible(fn (): bool => $this->dispositionRejection() !== null)
+                ->modalDescription('Persetujuan awal dan akhir dimulai ulang. Keputusan tanpa perbaikan harus diketahui kembali oleh pelapor.')
+                ->fillForm(function (): array {
+                    $rejection = $this->dispositionRejection();
+                    $plan = $this->getRecord()->handlingPlan;
+
+                    return [
+                        'rejection_id' => $rejection?->id,
+                        'rejection_notes' => $rejection?->notes,
+                        'decision' => $plan?->decision,
+                        'execution_mode' => $plan?->execution_mode ?? 'internal',
+                        'reason' => $plan?->reason,
+                    ];
+                })
+                ->form([
+                    Forms\Components\Hidden::make('rejection_id')->required(),
+                    Forms\Components\Textarea::make('rejection_notes')->label('Alasan penolakan akhir')->disabled()->dehydrated(false),
+                    ...TicketWorkForms::handlingPlan(),
+                    Forms\Components\Textarea::make('revision_reason')->label('Tanggapan terhadap penolakan')
+                        ->required()->minLength(10)->maxLength(2000),
+                ])
+                ->action(function (array $data, Actions\Action $action): void {
+                    $ticket = $this->getRecord();
+                    app(WorkOrderRevisionService::class)->reviseDisposition(
+                        $ticket, auth()->user(), (int) $data['rejection_id'], $data['decision'],
+                        $data['execution_mode'] ?? null, $data['vendor_name'] ?? null, $data['vendor_scope'] ?? null,
+                        $data['reason'], $data['revision_reason'],
+                    );
+                    Notification::make()->title('Revisi keputusan dikirim untuk persetujuan ulang')->success()->send();
+                    $this->redirectIfOutsideScope($ticket, $action);
+                }),
             Actions\Action::make('reassignWorkOrderApproval')
                 ->label('Alihkan Persetujuan')->icon('heroicon-o-arrow-path')->color('gray')
                 ->visible(fn (): bool => $this->getRecord()->usesAdvancedWorkflow() && (auth()->user()?->isAdmin() ?? false)
@@ -413,6 +505,7 @@ class ViewTicket extends ViewRecord
                 ->label('Setujui & Tetapkan PIC')->icon('heroicon-o-check-badge')->color('success')
                 ->visible(fn (): bool => $this->getRecord()->maintenance !== null
                     && $this->getRecord()->status === 'open'
+                    && ! in_array($this->getRecord()->handlingPlan?->decision, WorkOrderHandlingService::NON_REPAIR, true)
                     && app(WorkOrderWorkflowService::class)->canPerform($this->getRecord(), auth()->user(), 'assign')
                     && ! $this->getRecord()->workOrderApprovals()->where('checkpoint', 'start')->whereIn('status', ['pending', 'rejected'])->exists())
                 ->form([
@@ -476,22 +569,70 @@ class ViewTicket extends ViewRecord
                 ->form([Forms\Components\Textarea::make('reason')->label('Keterangan')->required()->minLength(3)])
                 ->action(fn (array $data) => app(TicketMaintenanceService::class)
                     ->waiting($this->getRecord(), auth()->user(), false, $data['reason'])),
+            Actions\Action::make('executionProgress')
+                ->label('Catat Progres')->icon('heroicon-o-chart-bar')->color('info')
+                ->visible(fn () => app(\App\Services\WorkOrderExecutionService::class)->mayWork($this->getRecord(), auth()->user()))
+                ->fillForm(fn () => [
+                    'execution_version' => app(\App\Services\WorkOrderExecutionService::class)->version($this->getRecord()),
+                    'submission_key' => (string) \Illuminate\Support\Str::uuid(),
+                ])
+                ->form(TicketWorkForms::progress())
+                ->action(function (array $data): void {
+                    app(\App\Services\WorkOrderExecutionService::class)->progress($this->getRecord(), auth()->user(),
+                        (int) $data['execution_version'], $data['percent'], $data['notes'], $data['submission_key']);
+                    Notification::make()->title('Progres tercatat')->success()->send();
+                }),
             Actions\Action::make('finishMaintenance')
                 ->label('Catat Hasil Perbaikan')->icon('heroicon-o-wrench-screwdriver')
                 ->visible(fn (): bool => $this->getRecord()->maintenance !== null
-                    && $this->getRecord()->status === 'in_progress'
+                    && ($this->getRecord()->status === 'in_progress'
+                        || ($this->getRecord()->executionQcEnabled() && $this->getRecord()->status === 'waiting_parts'))
                     && $this->getRecord()->assigned_to === auth()->id())
-                ->form(TicketWorkForms::finish())
+                ->form(fn () => TicketWorkForms::finishFor($this->getRecord()))
                 ->action(function (array $data): void {
                     app(TicketMaintenanceService::class)->finish(
                         $this->getRecord(), auth()->user(), $data['diagnosis'],
                         $data['actions'], $data['materials'] ?? [], $data['outcome'],
+                        expectedExecutionVersion: isset($data['execution_version']) ? (int) $data['execution_version'] : null,
+                        evidencePaths: $data['files'] ?? [],
                     );
-                    Notification::make()->title('Hasil pekerjaan menunggu verifikasi pelapor')->success()->send();
+                    Notification::make()->title($this->getRecord()->executionQcEnabled()
+                        ? 'Hasil menunggu QC staf' : 'Hasil pekerjaan menunggu verifikasi pelapor')->success()->send();
+                }),
+            Actions\Action::make('verifyExecution')
+                ->label(fn () => $this->getRecord()->reporter_id === auth()->id() ? 'Verifikasi Hasil V4' : 'QC Hasil Perbaikan')
+                ->icon('heroicon-o-clipboard-document-check')->color('success')
+                ->visible(fn () => $this->getRecord()->executionQcEnabled()
+                    && app(\App\Services\WorkOrderExecutionService::class)->canReview($this->getRecord(), auth()->user()))
+                ->fillForm(function (): array {
+                    $result = $this->getRecord()->currentExecutionResult()->firstOrFail();
+                    return [
+                        'result_id' => $result->id,
+                        'stage' => app(\App\Services\WorkOrderExecutionService::class)->stage($result),
+                        'result_summary' => 'Versi '.$result->version.' · '.$result->outcome."\n".$result->diagnosis."\n".$result->actions,
+                    ];
+                })
+                ->modalDescription('Periksa hasil fisik dan bukti versi aktif pada tab Hasil Pekerjaan/Lampiran. Penolakan mengembalikan pekerjaan kepada PIC.')
+                ->form([
+                    Forms\Components\Hidden::make('result_id')->required(),
+                    Forms\Components\Hidden::make('stage')->required(),
+                    Forms\Components\Textarea::make('result_summary')->label('Hasil versi yang diperiksa')->disabled()->dehydrated(false)->rows(6),
+                    Forms\Components\Radio::make('decision')->label('Keputusan')->options([
+                        'accepted' => 'Hasil sesuai', 'rejected' => 'Kembalikan untuk perbaikan',
+                    ])->required(),
+                    Forms\Components\Textarea::make('notes')->label('Catatan pemeriksaan fisik / alasan revisi')->required()->minLength(5)->maxLength(2000),
+                ])
+                ->action(function (array $data): void {
+                    if (! in_array($data['stage'], ['staff', 'reporter'], true)) {
+                        throw \Illuminate\Validation\ValidationException::withMessages(['stage' => 'Tahap QC tidak valid.']);
+                    }
+                    app(\App\Services\WorkOrderExecutionService::class)->decide($this->getRecord(), auth()->user(),
+                        (int) $data['result_id'], $data['stage'], $data['decision'] === 'accepted', $data['notes']);
+                    Notification::make()->title('Pemeriksaan hasil tercatat')->success()->send();
                 }),
             Actions\Action::make('verifyMaintenance')
                 ->label('Verifikasi Hasil')->icon('heroicon-o-clipboard-document-check')->color('success')
-                ->visible(fn (): bool => $this->getRecord()->maintenance !== null
+                ->visible(fn (): bool => ! $this->getRecord()->executionQcEnabled() && $this->getRecord()->maintenance !== null
                     && $this->getRecord()->status === 'resolved'
                     && ! $this->getRecord()->maintenance->verified_at
                     && $this->getRecord()->reporter_id === auth()->id())
@@ -508,6 +649,7 @@ class ViewTicket extends ViewRecord
                 ->visible(fn (): bool => $this->getRecord()->maintenance !== null
                     && $this->getRecord()->status === 'resolved'
                     && $this->getRecord()->maintenance->verified_at !== null
+                    && (! $this->getRecord()->executionQcEnabled() || $this->getRecord()->maintenance->execution_acknowledged_at !== null)
                     && app(WorkOrderWorkflowService::class)->canPerform($this->getRecord(), auth()->user(), 'close')
                     && ! $this->getRecord()->workOrderApprovals()->where('checkpoint', 'final')->whereIn('status', ['pending', 'rejected'])->exists())
                 ->form([
@@ -517,12 +659,16 @@ class ViewTicket extends ViewRecord
                         ->default(false),
                     Forms\Components\Textarea::make('notes')->label('Catatan pengesahan'),
                 ])
-                ->action(fn (array $data) => app(TicketMaintenanceService::class)
-                    ->close($this->getRecord(), auth()->user(), (bool) $data['safe'], $data['notes'] ?? null)),
+                ->action(function (array $data, Actions\Action $action): void {
+                    $ticket = $this->getRecord();
+                    app(TicketMaintenanceService::class)->close($ticket, auth()->user(), (bool) $data['safe'], $data['notes'] ?? null);
+                    $this->redirectIfOutsideScope($ticket, $action);
+                }),
             Actions\Action::make('overrideApproveMaintenance')
                 ->label('Override Penugasan')->icon('heroicon-o-shield-check')->color('warning')
                 ->visible(fn (): bool => $this->getRecord()->maintenance !== null
                     && $this->getRecord()->status === 'open'
+                    && ! in_array($this->getRecord()->handlingPlan?->decision, WorkOrderHandlingService::NON_REPAIR, true)
                     && $this->canOverrideSuperior())
                 ->form([
                     Forms\Components\Select::make('technician')->label('Petugas yang ditugaskan')
@@ -552,7 +698,7 @@ class ViewTicket extends ViewRecord
                     ->accept($this->getRecord(), auth()->user(), $data['override_reason'])),
             Actions\Action::make('overrideFinishMaintenance')
                 ->label('Input Hasil atas Nama Petugas')->icon('heroicon-o-clipboard-document-list')->color('warning')
-                ->visible(fn (): bool => $this->getRecord()->maintenance !== null
+                ->visible(fn (): bool => ! $this->getRecord()->executionQcEnabled() && $this->getRecord()->maintenance !== null
                     && $this->getRecord()->status === 'in_progress'
                     && $this->canOverrideAssigned())
                 ->form([
@@ -568,7 +714,7 @@ class ViewTicket extends ViewRecord
                 }),
             Actions\Action::make('overrideVerifyMaintenance')
                 ->label('Override Verifikasi Pelapor')->icon('heroicon-o-check-badge')->color('warning')
-                ->visible(fn (): bool => $this->getRecord()->maintenance !== null
+                ->visible(fn (): bool => ! $this->getRecord()->executionQcEnabled() && $this->getRecord()->maintenance !== null
                     && $this->getRecord()->status === 'resolved'
                     && ! $this->getRecord()->maintenance->verified_at
                     && $this->canOverrideReporter())
@@ -588,6 +734,7 @@ class ViewTicket extends ViewRecord
                 ->visible(fn (): bool => $this->getRecord()->maintenance !== null
                     && $this->getRecord()->status === 'resolved'
                     && $this->getRecord()->maintenance->verified_at !== null
+                    && (! $this->getRecord()->executionQcEnabled() || $this->getRecord()->maintenance->execution_acknowledged_at !== null)
                     && $this->canOverrideSuperior())
                 ->form([
                     Forms\Components\Toggle::make('safe')->label('Aset terverifikasi fisik aman digunakan')
@@ -688,6 +835,20 @@ class ViewTicket extends ViewRecord
     {
         return $this->getRecord()->workOrderApprovals()->where('status', 'pending')
             ->orderBy('sequence')->first();
+    }
+
+    private function dispositionRejection(): ?WorkOrderApproval
+    {
+        return app(WorkOrderRevisionService::class)->dispositionRejection($this->getRecord(), auth()->user());
+    }
+
+    private function redirectIfOutsideScope(Ticket $ticket, Actions\Action $action): void
+    {
+        // The completed step can remove the actor's last reason to view the record.
+        if (! app(TicketVisibility::class)->canView(auth()->user(), $ticket)) {
+            $this->redirect(TicketResource::getUrl('index'));
+            $action->halt();
+        }
     }
 
     private function maintenanceTechnicians(): array

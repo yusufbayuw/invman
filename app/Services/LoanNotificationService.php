@@ -140,10 +140,15 @@ class LoanNotificationService
         $activity->loadMissing('user');
 
         if ($activity->user) {
-            $title = $to === ReservationStatus::PartiallyApproved
+            $partiallyExpired = in_array($to, [
+                ReservationStatus::PartiallyApproved,
+                ReservationStatus::CheckedOut,
+                ReservationStatus::ReturnRequested,
+            ], true);
+            $title = $partiallyExpired
                 ? 'Sebagian hold pengajuan berakhir'
                 : 'Masa tahan pengajuan berakhir';
-            $body = $to === ReservationStatus::PartiallyApproved
+            $body = $partiallyExpired
                 ? "Kebutuhan {$activity->name} yang belum diputuskan telah dilepaskan. Kebutuhan yang disetujui tetap tercatat."
                 : ($activity->hold_strategy === LoanSettings::HOLD_ON_APPROVAL
                     ? "Pengajuan {$activity->name} tidak diproses dalam batas waktu dan dinyatakan kedaluwarsa."

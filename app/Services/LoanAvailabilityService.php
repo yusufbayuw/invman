@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\ReservationStatus;
 use App\Models\G002M007Item;
 use App\Models\G003M006Room;
+use App\Models\G004M008Activity;
 use App\Models\G005M009ItemReservation;
 use App\Models\G005M010RoomReservation;
 use App\Models\G005M019VehicleReservation;
@@ -133,9 +134,9 @@ class LoanAvailabilityService
         return $options;
     }
 
-    public function reservedItemQuantity(int $itemId, Carbon $start, Carbon $end, bool $locking = false): int
+    public function reservedItemQuantity(int $itemId, Carbon $start, Carbon $end, bool $locking = false, ?string $exceptReservationId = null): int
     {
-        return (int) ($this->peakReservedItemQuantities([$itemId], $start, $end, $locking)[$itemId] ?? 0);
+        return (int) ($this->peakReservedItemQuantities([$itemId], $start, $end, $locking, $exceptReservationId)[$itemId] ?? 0);
     }
 
     /**
@@ -158,7 +159,7 @@ class LoanAvailabilityService
      * @param list<int> $itemIds
      * @return array<int, int>
      */
-    private function peakReservedItemQuantities(array $itemIds, Carbon $start, Carbon $end, bool $locking = false): array
+    private function peakReservedItemQuantities(array $itemIds, Carbon $start, Carbon $end, bool $locking = false, ?string $exceptReservationId = null): array
     {
         if ($itemIds === [] || ! $end->greaterThan($start)) {
             return [];
@@ -166,6 +167,7 @@ class LoanAvailabilityService
 
         $query = G005M009ItemReservation::query()
             ->whereIn('g002_m007_item_id', $itemIds)
+            ->when($exceptReservationId, fn (Builder $query) => $query->whereKeyNot($exceptReservationId))
             ->where(fn (Builder $query) => $this->applyReservationWindow($query, $start, $end, $locking));
 
         if ($locking) {
@@ -234,7 +236,7 @@ class LoanAvailabilityService
         return $peaks;
     }
 
-    public function availableItemQuantity(int|string|null $itemId, Carbon|string|null $startTime, Carbon|string|null $endTime, bool $locking = false): int
+    public function availableItemQuantity(int|string|null $itemId, Carbon|string|null $startTime, Carbon|string|null $endTime, bool $locking = false, ?string $exceptReservationId = null): int
     {
         if (! $itemId || ! $period = $this->period($startTime, $endTime)) {
             return 0;
@@ -246,6 +248,7 @@ class LoanAvailabilityService
                 'item_instance',
                 'item_instance as borrowable_instance_count' => fn (Builder $query) => $query->where('is_borrowable', true),
             ])
+            ->when($locking, fn (Builder $query) => $query->lockForUpdate())
             ->find($itemId);
 
         if (! $item) {
@@ -263,30 +266,34 @@ class LoanAvailabilityService
             : (int) ($item->quantity ?? 0);
 
         return max(0, $stock - $safety->blockedItemQuantity((int) $item->id)
-            - $this->reservedItemQuantity((int) $item->id, $start, $end, $locking));
+            - $this->reservedItemQuantity((int) $item->id, $start, $end, $locking, $exceptReservationId));
     }
 
-    public function roomIsAvailable(int $roomId, Carbon $start, Carbon $end, bool $locking = false): bool
+    public function roomIsAvailable(int $roomId, Carbon $start, Carbon $end, bool $locking = false, ?string $exceptReservationId = null): bool
     {
-        if (app(TicketAssetSafetyService::class)->isBlocked('room', $roomId)
+        $room = G003M006Room::query()->when($locking, fn (Builder $query) => $query->lockForUpdate())->find($roomId);
+        if (! $room?->is_borrowable || app(TicketAssetSafetyService::class)->isBlocked('room', $roomId)
             || app(RecurringAssetScheduleService::class)->isBlocked('room', $roomId, $start, $end)) {
             return false;
         }
         $query = G005M010RoomReservation::query()
             ->where('g003_m006_room_id', $roomId)
+            ->when($exceptReservationId, fn (Builder $query) => $query->whereKeyNot($exceptReservationId))
             ->where(fn (Builder $query) => $this->applyReservationWindow($query, $start, $end, $locking));
 
         return $locking ? $query->lockForUpdate()->first(['id']) === null : ! $query->exists();
     }
 
-    public function vehicleIsAvailable(int $vehicleId, Carbon $start, Carbon $end, bool $locking = false): bool
+    public function vehicleIsAvailable(int $vehicleId, Carbon $start, Carbon $end, bool $locking = false, ?string $exceptReservationId = null): bool
     {
-        if (app(TicketAssetSafetyService::class)->isBlocked('vehicle', $vehicleId)
+        $vehicle = G008M017Vehicle::query()->when($locking, fn (Builder $query) => $query->lockForUpdate())->find($vehicleId);
+        if (! $vehicle?->is_borrowable || app(TicketAssetSafetyService::class)->isBlocked('vehicle', $vehicleId)
             || app(RecurringAssetScheduleService::class)->isBlocked('vehicle', $vehicleId, $start, $end)) {
             return false;
         }
         $query = G005M019VehicleReservation::query()
             ->where('g008_m017_vehicle_id', $vehicleId)
+            ->when($exceptReservationId, fn (Builder $query) => $query->whereKeyNot($exceptReservationId))
             ->where(fn (Builder $query) => $this->applyReservationWindow($query, $start, $end, $locking));
 
         return $locking ? $query->lockForUpdate()->first(['id']) === null : ! $query->exists();
@@ -340,7 +347,7 @@ class LoanAvailabilityService
                     ->where('status', ReservationStatus::Submitted->value)
                     ->whereHas('activity', function (Builder $query) use ($locking): void {
                         $query
-                            ->where('status', ReservationStatus::Submitted->value)
+                            ->whereIn('status', G004M008Activity::PENDING_HOLD_STATUSES)
                             ->where('hold_strategy', LoanSettings::HOLD_ON_SUBMISSION)
                             ->where(function (Builder $query): void {
                                 $query

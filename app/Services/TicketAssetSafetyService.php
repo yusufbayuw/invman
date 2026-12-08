@@ -66,9 +66,12 @@ class TicketAssetSafetyService
             ->all();
     }
 
-    public function isBlocked(string $type, int $id): bool
+    public function isBlocked(string $type, int $id, bool $locked = false): bool
     {
-        return $this->holds()->where('a.asset_type', $type)->where('a.asset_id', $id)->exists();
+        $query = $this->holds()->where('a.asset_type', $type)->where('a.asset_id', $id);
+
+        // Restoration needs a current read after the caller locks the asset.
+        return $locked ? $query->sharedLock()->first(['a.id']) !== null : $query->exists();
     }
 
     /** Distinct IDs prevent double subtraction for assets mentioned by multiple tickets. */

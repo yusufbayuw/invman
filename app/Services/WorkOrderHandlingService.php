@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Ticket;
 use App\Models\User;
 use App\Models\WorkOrderHandlingPlan;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -39,8 +40,86 @@ final class WorkOrderHandlingService
 
     public function recordPlan(
         Ticket $ticket, User $actor, string $decision, ?string $mode, ?string $vendorName,
-        ?string $vendorScope, string $reason,
+        ?string $vendorScope, string $reason, ?int $expectedVersion = null,
     ): WorkOrderHandlingPlan {
+        $values = $this->planValues($decision, $mode, $vendorName, $vendorScope, $reason);
+
+        return DB::transaction(function () use ($ticket, $actor, $decision, $values, $expectedVersion): WorkOrderHandlingPlan {
+            $locked = Ticket::query()->lockForUpdate()->findOrFail($ticket->id);
+            app(ModuleManager::class)->assertAdvanced($locked);
+            $steps = $locked->workOrderApprovals()->lockForUpdate()->get();
+            $locked->setRelation('maintenance', $locked->maintenance()->lockForUpdate()->first());
+            $plan = $locked->handlingPlan()->lockForUpdate()->first();
+            $locked->setRelation('handlingPlan', $plan);
+            $authority = WorkOrderAuthoritySnapshot::lock([$actor->id]);
+            $actor = $authority->user($actor->id);
+            $revised = $this->hasDispositionRevision($locked, lock: true);
+
+            if (! $this->mayRecordPlan($locked, $actor, $steps, $revised, $authority)) {
+                $this->reject('Rencana terkunci atau Anda tidak berwenang mengubahnya.');
+            }
+            $version = $plan?->version ?? 0;
+            if (($expectedVersion !== null || $revised) && $expectedVersion !== $version) {
+                $this->reject('Rencana telah berubah. Muat ulang keputusan penanganan.');
+            }
+            if ($revised) {
+                if ($decision === 'defer') {
+                    $this->reject('Pilih tindak lanjut untuk rencana yang ditunda.');
+                }
+                // The deferred revision is already archived. Its pending approval IDs
+                // cannot be used for the decision that resumes the work order.
+                app(WorkOrderWorkflowService::class)->renewApprovals($locked, $steps);
+            }
+            $from = $plan?->decision;
+            $plan ??= new WorkOrderHandlingPlan(['ticket_id' => $locked->id]);
+            $plan->forceFill($values + [
+                'version' => $version + 1, 'recorded_by' => $actor->id, 'recorded_at' => now(),
+            ])->save();
+            app(WorkOrderBacklogService::class)->reconcileAfterChange($locked, $actor, 'Versi keputusan penanganan berubah.');
+            $this->audit($locked, $actor, 'work_order_handling_decided', $from, $decision,
+                $values['reason'].'; pelaksana: '.($values['execution_mode'] ?? 'tidak ada'));
+
+            return $plan;
+        }, 3);
+    }
+
+    public function canRecordPlan(Ticket $ticket, User $actor): bool
+    {
+        if (! app(ModuleManager::class)->enabled('work_orders') || ! $ticket->usesAdvancedWorkflow()) {
+            return false;
+        }
+
+        return $this->mayRecordPlan($ticket, $actor, $ticket->workOrderApprovals()->get(), $this->hasDispositionRevision($ticket));
+    }
+
+    private function hasDispositionRevision(Ticket $ticket, bool $lock = false): bool
+    {
+        return $ticket->workOrderRevisions()->where('target', 'plan')
+            ->when($lock, fn ($query) => $query->lockForUpdate())->first(['id']) !== null;
+    }
+
+    private function mayRecordPlan(
+        Ticket $ticket, User $actor, Collection $steps, bool $revised, ?WorkOrderAuthoritySnapshot $authority = null,
+    ): bool
+    {
+        if (! app(ModuleManager::class)->enabled('work_orders') || ! $ticket->usesAdvancedWorkflow()
+            || $ticket->status !== 'open' || ! $ticket->maintenance || $ticket->maintenance->approved_at
+            || $ticket->handlingPlan?->acknowledged_at
+            || $steps->where('checkpoint', 'start')->contains('status', 'approved')) {
+            return false;
+        }
+        if ($revised && ($ticket->handlingPlan?->decision !== 'defer'
+            || ! app(TicketVisibility::class)->canView($actor, $ticket)
+            || $steps->contains(fn ($step): bool => $step->status !== 'pending'))) {
+            return false;
+        }
+
+        return app(WorkOrderWorkflowService::class)->canPerform($ticket, $actor, 'assign', $authority, requireConfigured: $revised);
+    }
+
+    public function planValues(
+        string $decision, ?string $mode, ?string $vendorName, ?string $vendorScope, string $reason,
+    ): array {
         $reason = trim($reason);
         $vendorName = trim((string) $vendorName);
         $vendorScope = trim((string) $vendorScope);
@@ -57,38 +136,21 @@ final class WorkOrderHandlingService
             $this->reject('Nama vendor dan lingkup servis yang jelas wajib diisi.');
         }
 
-        return DB::transaction(function () use ($ticket, $actor, $decision, $mode, $vendorName, $vendorScope, $reason): WorkOrderHandlingPlan {
-            $locked = Ticket::query()->lockForUpdate()->findOrFail($ticket->id);
-            app(ModuleManager::class)->assertAdvanced($locked);
-            $this->authorizeManager($locked, $actor);
-            if ($locked->status !== 'open' || ! $locked->maintenance || $locked->maintenance->approved_at
-                || $locked->workOrderApprovals()->where('checkpoint', 'start')->where('status', 'approved')->exists()) {
-                $this->reject('Rencana hanya dapat diubah sebelum persetujuan awal atau penugasan dimulai.');
-            }
-            $plan = WorkOrderHandlingPlan::query()->whereKey($locked->id)->lockForUpdate()->first();
-            if ($plan?->acknowledged_at) {
-                $this->reject('Keputusan yang sudah dikonfirmasi pelapor tidak boleh diganti tanpa revisi formal.');
-            }
-            $from = $plan?->decision;
-            $values = [
-                'decision' => $decision,
-                'execution_mode' => $decision === 'repair' ? $mode : null,
-                'vendor_name' => $decision === 'repair' && $mode !== 'internal' ? $vendorName : null,
-                'vendor_scope' => $decision === 'repair' && $mode !== 'internal' ? $vendorScope : null,
-                'reason' => $reason, 'recorded_by' => $actor->id, 'recorded_at' => now(),
-            ];
-            $plan = WorkOrderHandlingPlan::query()->updateOrCreate(['ticket_id' => $locked->id], $values);
-            $this->audit($locked, $actor, 'work_order_handling_decided', $from, $decision,
-                $reason.'; pelaksana: '.($values['execution_mode'] ?? 'tidak ada'));
-            return $plan;
-        }, 3);
+        return [
+            'decision' => $decision,
+            'execution_mode' => $decision === 'repair' ? $mode : null,
+            'vendor_name' => $decision === 'repair' && $mode !== 'internal' ? $vendorName : null,
+            'vendor_scope' => $decision === 'repair' && $mode !== 'internal' ? $vendorScope : null,
+            'reason' => $reason,
+        ];
     }
 
-    public function acknowledgeNoRepair(Ticket $ticket, User $reporter): void
+    public function acknowledgeNoRepair(Ticket $ticket, User $reporter, ?int $expectedVersion = null): void
     {
-        DB::transaction(function () use ($ticket, $reporter): void {
+        DB::transaction(function () use ($ticket, $reporter, $expectedVersion): void {
             $locked = Ticket::query()->lockForUpdate()->findOrFail($ticket->id);
             app(ModuleManager::class)->assertAdvanced($locked);
+            $reporter = User::query()->lockForUpdate()->findOrFail($reporter->id);
             $plan = WorkOrderHandlingPlan::query()->whereKey($locked->id)->lockForUpdate()->first();
             if (! $reporter->is_enabled || $locked->status !== 'open'
                 || (int) $locked->reporter_id !== (int) $reporter->id
@@ -96,8 +158,13 @@ final class WorkOrderHandlingService
                 || $plan->acknowledged_at) {
                 $this->reject('Konfirmasi hanya untuk pelapor tiket yang diputuskan tidak diperbaiki.');
             }
+            if (($expectedVersion !== null && $expectedVersion !== $plan->version)
+                || ($expectedVersion === null && $this->hasDispositionRevision($locked, lock: true))) {
+                $this->reject('Keputusan penanganan telah berubah. Baca versi terbaru sebelum mengonfirmasi.');
+            }
+            app(WorkOrderBacklogService::class)->assertPlanReady($locked);
             $plan->forceFill(['acknowledged_by' => $reporter->id, 'acknowledged_at' => now()])->save();
-            $this->audit($locked, $reporter, 'work_order_no_repair_acknowledged', null, $plan->decision,
+            $this->audit($locked, $reporter, 'work_order_no_repair_acknowledged', (string) $plan->version, $plan->decision,
                 'Pelapor mengetahui keputusan; bukan verifikasi pekerjaan selesai.');
         }, 3);
     }
@@ -120,6 +187,8 @@ final class WorkOrderHandlingService
             $workflow = app(WorkOrderWorkflowService::class);
             $workflow->assertReady($locked, 'start');
             $workflow->assertReady($locked, 'final');
+            app(WorkOrderBacklogService::class)->assertPlanReady($locked);
+            app(WorkOrderCashService::class)->assertTicketSettled($locked);
             $locked->maintenance->forceFill([
                 'outcome' => 'unrepairable',
                 'closure_notes' => trim($notes),

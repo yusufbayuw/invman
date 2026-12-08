@@ -3,11 +3,11 @@
 namespace App\Filament\Pages;
 
 use App\Filament\Resources\G004M008ActivityResource;
+use App\Filament\Support\LoanBorrowerForm;
 use App\Models\G002M007Item;
 use App\Models\G003M006Room;
 use App\Models\G004M008Activity;
 use App\Models\G008M017Vehicle;
-use App\Models\User;
 use App\Services\LoanAvailabilityService;
 use App\Services\LoanEventService;
 use App\Services\LoanRequestService;
@@ -119,33 +119,13 @@ class AjukanPeminjaman extends Page implements HasForms
                 Section::make('Pemohon')
                     ->description('Setiap pegawai login dengan akunnya sendiri. Fasilitas dapat mengajukan atas nama Sarpras dengan audit.')
                     ->schema([
-                        Select::make('on_behalf_of')
-                            ->label('Sarpras / pegawai yang diwakili')
-                            ->getSearchResultsUsing(fn (string $search): array => User::query()
-                                ->role(config('role.sarpras'))
-                                ->where('is_enabled', true)->whereNotNull('g001_m001_unit_id')
-                                ->where(fn ($q) => $q->where('name', 'like', '%'.$search.'%')
-                                    ->orWhere('username', 'like', '%'.$search.'%'))
-                                ->with('unit')->orderBy('name')->limit(50)->get()
-                                ->mapWithKeys(fn (User $user): array => [
-                                    $user->id => $user->name.' · '.($user->unit?->name ?? '-'),
-                                ])->all())
-                            ->getOptionLabelUsing(function ($value): ?string {
-                                $user = User::query()->role(config('role.sarpras'))
-                                    ->where('is_enabled', true)->with('unit')->find($value);
-                                return $user ? $user->name.' · '.($user->unit?->name ?? '-') : null;
-                            })
-                            ->searchable()->required()->live()
-                            ->visible(fn (): bool => auth()->user()?->isFacility() ?? false)
-                            ->afterStateUpdated(fn ($state, Set $set) => $set('loan_event_id', null))
-                            ->helperText('Nama pemohon tetap pegawai yang dipilih; akun Anda dicatat sebagai penginput.'),
+                        LoanBorrowerForm::borrower()
+                            ->afterStateUpdated(fn (Set $set) => $set('loan_event_id', null)),
                         Placeholder::make('requester')->label('Pemohon')
-                            ->content(fn (Get $get): string => $this->requesterUser($get('on_behalf_of'))?->name ?? '-'),
+                            ->content(fn (Get $get): string => LoanBorrowerForm::requester($get('on_behalf_of'))?->name ?? '-'),
                         Placeholder::make('unit')->label('Unit pemohon')
-                            ->content(fn (Get $get): string => $this->requesterUser($get('on_behalf_of'))?->unit?->name ?? 'Unit belum diatur'),
-                        Textarea::make('override_reason')->label('Alasan input oleh Fasilitas')
-                            ->required()->minLength(10)->maxLength(2000)
-                            ->visible(fn (): bool => auth()->user()?->isFacility() ?? false),
+                            ->content(fn (Get $get): string => LoanBorrowerForm::requester($get('on_behalf_of'))?->unit?->name ?? 'Unit belum diatur'),
+                        LoanBorrowerForm::reason(),
                     ])->columns(2),
 
                 Section::make('Keperluan dan Jadwal')
@@ -153,7 +133,7 @@ class AjukanPeminjaman extends Page implements HasForms
                         Select::make('loan_event_id')
                             ->label('Gunakan kegiatan master (opsional)')
                             ->options(fn (Get $get): array => app(LoanEventService::class)->options(
-                                $this->requesterUser($get('on_behalf_of')) ?? auth()->user()))
+                                LoanBorrowerForm::requester($get('on_behalf_of')) ?? auth()->user()))
                             ->searchable()
                             ->preload()
                             ->live()
@@ -161,7 +141,7 @@ class AjukanPeminjaman extends Page implements HasForms
                             ->afterStateUpdated(function ($state, Set $set): void {
                                 if ($state) {
                                     $event = app(LoanEventService::class)->resolve(
-                                        $this->requesterUser($this->data['on_behalf_of'] ?? null) ?? auth()->user(), $state);
+                                        LoanBorrowerForm::requester($this->data['on_behalf_of'] ?? null) ?? auth()->user(), $state);
                                     $set('name', $event->name);
                                     $set('description', $event->description ?: $event->name);
                                 }
@@ -401,7 +381,7 @@ class AjukanPeminjaman extends Page implements HasForms
         $service = app(LoanRequestService::class);
 
         if ($actor->isFacility()) {
-            $borrower = $this->requiredBorrower($data['on_behalf_of'] ?? null);
+            $borrower = LoanBorrowerForm::requiredBorrower($data['on_behalf_of'] ?? null);
             $reason = (string) ($data['override_reason'] ?? '');
             $activity = $draft
                 ? $service->submitDraftOnBehalf($actor, $borrower,
@@ -434,7 +414,7 @@ class AjukanPeminjaman extends Page implements HasForms
         $data = $this->form->getState();
         $activity = $actor->isFacility()
             ? app(LoanRequestService::class)->saveDraftOnBehalf(
-                $actor, $this->requiredBorrower($data['on_behalf_of'] ?? null), $data,
+                $actor, LoanBorrowerForm::requiredBorrower($data['on_behalf_of'] ?? null), $data,
                 (string) ($data['override_reason'] ?? ''), $this->currentDraft())
             : app(LoanRequestService::class)->saveDraft($actor, $data, $this->currentDraft());
 
@@ -445,21 +425,6 @@ class AjukanPeminjaman extends Page implements HasForms
             ->send();
 
         $this->redirect(static::getUrl(['record' => $activity->id]));
-    }
-
-    private function requesterUser(mixed $selected = null): ?User
-    {
-        if (! auth()->user()?->isFacility()) {
-            return auth()->user();
-        }
-        return filled($selected) ? User::query()->find((int) $selected) : null;
-    }
-
-    private function requiredBorrower(mixed $selected): User
-    {
-        return User::query()->role(config('role.sarpras'))
-            ->where('is_enabled', true)->whereNotNull('g001_m001_unit_id')
-            ->findOrFail((int) $selected);
     }
 
     private function currentDraft(): ?G004M008Activity

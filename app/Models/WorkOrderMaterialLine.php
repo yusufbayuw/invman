@@ -28,4 +28,5 @@ class WorkOrderMaterialLine extends Model
 
     public function ticket(): BelongsTo { return $this->belongsTo(Ticket::class); }
     public function orders(): HasMany { return $this->hasMany(WorkOrderMaterialOrder::class); }
+    public function dispositions(): HasMany { return $this->hasMany(WorkOrderMaterialDisposition::class, 'line_id'); }
 }

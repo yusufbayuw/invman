@@ -114,6 +114,36 @@ class FilamentExperienceTest extends TestCase
         $this->assertSame($item->id, $instance->fresh()->g002_m007_item_id);
     }
 
+    public function test_item_instance_detail_uses_the_locked_livewire_bundle(): void
+    {
+        [, $sarpras, , , $item] = $this->fixtures();
+        $instance = $item->item_instance()->create([
+            'g001_m001_unit_id' => $item->g001_m001_unit_id,
+            'name' => 'Proyektor Rapat 01',
+            'code' => 'PRJ-001-01',
+        ]);
+        config()->set('app.debug', false);
+
+        $distribution = base_path('vendor/livewire/livewire/dist');
+        $manifest = json_decode(file_get_contents($distribution.'/manifest.json'), true, flags: JSON_THROW_ON_ERROR);
+        $bundle = 'livewire.min.js';
+
+        $response = $this->actingAs($sarpras)->get(G002M015ItemInstanceResource::getUrl('view', [
+            'record' => $instance,
+        ], panel: 'admin'));
+
+        $response->assertOk()->assertSee($instance->code);
+        $this->assertFalse(
+            str_contains($response->getContent(), 'Livewire: The published Livewire assets are out of date'),
+            'The ItemInstance detail page warns that it serves a stale Livewire bundle.',
+        );
+        $response->assertSee('/vendor/livewire/'.$bundle.'?id='.$manifest['/livewire.js']);
+        $this->assertSame(
+            hash_file('sha256', $distribution.'/'.$bundle),
+            hash_file('sha256', public_path('vendor/livewire/'.$bundle)),
+        );
+    }
+
     private function fixtures(): array
     {
         $this->seed(RoleSeeder::class);

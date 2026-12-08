@@ -18,7 +18,6 @@ use App\Models\User;
 use Filament\Notifications\Notification;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -353,7 +352,9 @@ class TicketService
         $priority = $actor->isFacility() && in_array(($data['priority'] ?? ''), ['low','normal','high','critical'], true)
             ? $data['priority'] : 'normal';
 
-        $ticket = DB::transaction(function () use ($actor, $category, $asset, $activity, $title, $description, $priority, $unitId, $location, $urgency, $reporter, $overrideReason): Ticket {
+        $files = $this->validateAttachments($data['files'] ?? [], $actor);
+
+        return DB::transaction(function () use ($actor, $category, $asset, $activity, $title, $description, $priority, $unitId, $location, $urgency, $reporter, $overrideReason, $files): Ticket {
             app(ModuleManager::class)->assertEnabled('tickets');
             $asset = $this->lockUnchangedAsset($asset, $actor);
             $ticket = new Ticket([
@@ -389,12 +390,11 @@ class TicketService
                 app(TicketMaintenanceService::class)->initialize($ticket);
                 app(WorkOrderWorkflowService::class)->snapshot($ticket);
             }
+            $this->writeAttachments($ticket, $actor, $files);
+            DB::afterCommit(fn () => $this->notifyTeam($ticket));
+
             return $ticket;
         }, 3);
-
-        $this->notifyTeam($ticket);
-
-        return $ticket;
     }
 
     /** Link a previously unknown inventory asset without changing its availability. */
@@ -416,6 +416,7 @@ class TicketService
                 || $locked->assets()->exists()) {
                 throw ValidationException::withMessages(['asset_id' => 'Tiket tidak dapat ditautkan ke aset lain.']);
             }
+            app(WorkOrderBacklogService::class)->assertCanLinkAsset($locked);
             $asset = $this->lockUnchangedAsset($asset, $actor);
             $locked->assets()->create(['asset_type' => $asset['type'], 'asset_id' => $asset['id']]);
             if (! $locked->g002_m003_item_management_id && $asset['management']) {
@@ -425,6 +426,7 @@ class TicketService
                 $locked->maintenance->forceFill(['asset_hold_at' => now()])->save();
             }
             $this->event($locked, $actor->id, 'asset_linked', null, $asset['type'].':'.$asset['id']);
+            app(WorkOrderBacklogService::class)->reconcileAfterChange($locked, $actor, 'Identitas aset terkait berubah.');
             return $locked;
         }, 3);
         $this->notifyTeam($record);
@@ -526,7 +528,7 @@ class TicketService
         }, 3);
     }
 
-    public function comment(Ticket $ticket, User $actor, string $body, bool $internal = false): TicketComment
+    public function comment(Ticket $ticket, User $actor, string $body, bool $internal = false, array $paths = []): TicketComment
     {
         $text = trim($body);
         if (mb_strlen($text) < 2 || mb_strlen($text) > 10000
@@ -535,10 +537,14 @@ class TicketService
             throw ValidationException::withMessages(['body' => 'Komentar tidak valid atau akses ditolak.']);
         }
 
-        return DB::transaction(function () use ($ticket, $actor, $text, $internal): TicketComment {
+        $files = $this->validateAttachments($paths, $actor);
+
+        return DB::transaction(function () use ($ticket, $actor, $text, $internal, $files): TicketComment {
             app(ModuleManager::class)->assertTicketEnabled($ticket);
             $comment = $ticket->comments()->create(['user_id' => $actor->id, 'body' => $text, 'is_internal' => $internal]);
             $this->event($ticket, $actor->id, $internal ? 'internal_note' : 'comment', null, null);
+            $this->writeAttachments($ticket, $actor, $files, $comment);
+
             return $comment;
         });
     }
@@ -546,46 +552,57 @@ class TicketService
     /** Files are stored on the private local disk, never on /storage public links. */
     public function attach(Ticket $ticket, User $actor, array $paths, ?TicketComment $comment = null): void
     {
-        if (! $this->visibility->canView($actor, $ticket) || count($paths) > 3
+        if (! $this->visibility->canView($actor, $ticket)
             || ($comment && ($comment->ticket_id !== $ticket->id
                 || ($comment->is_internal && ! $this->visibility->canManage($actor, $ticket))))) {
-            throw ValidationException::withMessages(['files' => 'Tidak diizinkan atau maksimal tiga lampiran.']);
+            throw ValidationException::withMessages(['files' => 'Lampiran tidak diizinkan.']);
         }
 
-        $disk = Storage::disk('local');
-        $validated = [];
+        $files = $this->validateAttachments($paths);
+
+        DB::transaction(function () use ($ticket, $actor, $files, $comment): void {
+            app(ModuleManager::class)->assertTicketEnabled($ticket);
+            $this->writeAttachments($ticket, $actor, $files, $comment);
+        });
+    }
+
+    /** @return list<array{path: string, mime: string, size: int}> */
+    private function validateAttachments(mixed $paths, ?User $uploader = null): array
+    {
+        if (! is_array($paths) || count($paths) > 3) {
+            throw ValidationException::withMessages(['files' => 'Maksimal tiga lampiran.']);
+        }
+
+        $security = app(TicketAttachmentSecurity::class);
+        $files = [];
         foreach ($paths as $path) {
-            if (! is_string($path) || ! str_starts_with($path, 'tickets/attachments/')
-                || str_contains($path, '..') || str_contains($path, '\\')
-                || ! preg_match('#^tickets/attachments/[A-Za-z0-9_.\\-/]+$#', $path)
-                || ! $disk->exists($path)) {
+            if (! is_string($path)
+                || ($uploader && ! str_starts_with($path, $security::uploadDirectory($uploader).'/'))) {
                 throw ValidationException::withMessages(['files' => 'Lampiran tidak valid.']);
             }
-            $inspection = app(TicketAttachmentSecurity::class)->inspect($path);
-            $validated[] = [
-                'path' => $path,
-                'mime' => $inspection['mime'],
-                'size' => $inspection['size'],
-            ];
+            $files[] = ['path' => $path, ...$security->inspect($path)];
         }
 
-        DB::transaction(function () use ($ticket, $actor, $validated, $comment): void {
-            app(ModuleManager::class)->assertTicketEnabled($ticket);
-            foreach ($validated as $file) {
-                $ticket->attachments()->create([
-                    'uploaded_by' => $actor->id,
-                    'ticket_comment_id' => $comment?->id,
-                    'disk' => 'local',
-                    'path' => $file['path'],
-                    'original_name' => basename($file['path']),
-                    'mime_type' => $file['mime'],
-                    'size' => $file['size'],
-                ]);
-            }
-            if ($validated !== []) {
-                $this->event($ticket, $actor->id, 'attachment', null, (string) count($validated));
-            }
-        });
+        return $files;
+    }
+
+    /** @param list<array{path: string, mime: string, size: int}> $files */
+    private function writeAttachments(Ticket $ticket, User $actor, array $files, ?TicketComment $comment = null): void
+    {
+        foreach ($files as $file) {
+            $ticket->attachments()->create([
+                'uploaded_by' => $actor->id,
+                'ticket_comment_id' => $comment?->id,
+                'disk' => 'local',
+                'path' => $file['path'],
+                'original_name' => basename($file['path']),
+                'mime_type' => $file['mime'],
+                'size' => $file['size'],
+            ]);
+        }
+        if ($files !== []) {
+            $this->event($ticket, $actor->id, 'attachment', null, (string) count($files));
+        }
     }
 
     private function event(Ticket $ticket, ?int $actorId, string $action, ?string $from, ?string $to, ?string $notes = null): void
