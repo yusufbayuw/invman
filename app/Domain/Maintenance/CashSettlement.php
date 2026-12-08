@@ -28,6 +28,7 @@ final readonly class CashSettlement
         public int $availableCap,
         public string $status,
         public array $byAdvance,
+        public bool $purchasingDone,
     ) {}
 
     /**
@@ -115,7 +116,7 @@ final readonly class CashSettlement
             default => 'settled',
         };
         return new self($cap, $committed, $disbursed, $spent, $returned, $pendingAdvance,
-            $pendingSpend, $pendingReturn, $outstanding, $cap - $committed, $state, $rows);
+            $pendingSpend, $pendingReturn, $outstanding, $cap - $committed, $state, $rows, $purchasingDone);
     }
 
     public function isSettled(): bool

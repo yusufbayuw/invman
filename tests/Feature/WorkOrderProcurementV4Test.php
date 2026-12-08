@@ -195,6 +195,9 @@ class WorkOrderProcurementV4Test extends TestCase
             $workflow->decide($workflow->next($ticket->fresh(), 'start'), $d[$role], true, 'Usulan penggantian diketahui dan diperiksa.');
         }
         $this->denied(fn () => $rka->record($ticket, $d['staff'], $source['key'], 1, $this->rkaData()));
+        Livewire::actingAs($d['staff'])->test(ViewTicket::class, ['record' => $ticket->id])
+            ->assertActionHidden('approveMaintenance')
+            ->assertActionHidden('overrideApproveMaintenance');
         $handling->acknowledgeNoRepair($ticket, $d['reporter'], 1);
         $handling->closeNoRepair($ticket, $d['staff'], 'Tidak ada pekerjaan teknisi; usulan penggantian dicatat.');
         $ticket = $ticket->fresh();
@@ -455,6 +458,8 @@ class WorkOrderProcurementV4Test extends TestCase
         $this->denied(fn () => $advance->fresh()->update(['reference' => 'FORGED-ADV']));
         $this->denied(fn () => $advance->fresh()->delete());
         $this->assertSame('ADV-01', $advance->fresh()->reference);
+        Livewire::actingAs($d['staff'])->test(TicketWorkOrderMaterialOrdersRelationManager::class, $params)
+            ->assertTableActionHidden('cash_advance', $order->getKey());
         $this->denied(fn () => $cash->advance($order, $d['staff'], $revision->id, 1, 'ADV-02', (string) Str::uuid()));
         $this->denied(fn () => $cash->advance($order, $d['staff'], $revision->id, 1000000, 'ADV-01', $key));
         $this->denied(fn () => $this->materials->cancelProcurement($order, $d['staff'], $revision->id, 'Tidak boleh membatalkan dana tertunda.'));
@@ -474,6 +479,10 @@ class WorkOrderProcurementV4Test extends TestCase
         $this->denied(fn () => $completion->fresh()->update(['notes' => 'Pernyataan dipalsukan.']));
         $this->denied(fn () => $completion->fresh()->delete());
         $this->assertSame('Tidak ada material lain yang harus dibeli.', $completion->fresh()->notes);
+        Livewire::actingAs($d['team'])->test(TicketWorkOrderMaterialOrdersRelationManager::class, $params)
+            ->assertTableActionHidden('cash_expense', $order->getKey())
+            ->assertTableActionHidden('cash_purchasing_done', $order->getKey())
+            ->assertTableActionVisible('cash_return', $order->getKey());
         $return = $cash->returnCash($order, $d['team'], $revision->id, $advance->id, 150000, 'RET-01', (string) Str::uuid());
         $this->assertSame(150000, $cash->summary($order, $d['staff'])->outstanding);
 
@@ -490,6 +499,10 @@ class WorkOrderProcurementV4Test extends TestCase
         $this->assertSame('resolved', $ticket->fresh()->status);
         $cash->decide($order, $d['staff'], $revision->id, $return->id, 'staff', true, 'Uang kembalian sudah diterima.');
         $this->assertTrue($cash->summary($order, $d['staff'])->isSettled());
+        Livewire::actingAs($d['team'])->test(TicketWorkOrderMaterialOrdersRelationManager::class, ['ownerRecord' => $ticket->fresh(), 'pageClass' => ViewTicket::class])
+            ->assertTableActionHidden('cash_return', $order->getKey())
+            ->assertTableActionHidden('cash_expense', $order->getKey())
+            ->assertTableActionHidden('cash_purchasing_done', $order->getKey());
         $maintenance->close($ticket, $d['staff'], true, 'Kas sudah direkonsiliasi.');
         $this->assertSame('closed', $ticket->fresh()->status);
     }

@@ -88,12 +88,37 @@ class TicketWorkOrderMaterialOrdersRelationManager extends RelationManager
         return $this->mayCash($record, 'staff', false) || $this->mayCash($record, 'team', false);
     }
 
+    private function mayContinueCash(WorkOrderMaterialOrder $record, string $role): bool
+    {
+        if (! $this->mayCash($record, $role)) {
+            return false;
+        }
+        $balance = app(WorkOrderCashService::class)->summary($record, auth()->user());
+
+        return $balance && ! $balance->purchasingDone
+            && ($role !== 'staff' || $balance->availableCap > 0);
+    }
+
     private function cashOptions(WorkOrderMaterialOrder $record, array $kinds, ?string $status = null, ?int $custodian = null): array
     {
         if (! $this->mayReadCash($record)) {
             return [];
         }
-        return app(WorkOrderCashService::class)->entries($record, auth()->user())
+        $cash = app(WorkOrderCashService::class);
+        // Confirmed advances used in the spending/return forms must still have
+        // money available after reserving any transactions awaiting verification.
+        $balance = $kinds === ['advance'] && $status === 'confirmed'
+            ? $cash->summary($record, auth()->user()) : null;
+
+        return $cash->entries($record, auth()->user())
+            ->filter(function (WorkOrderCashEntry $entry) use ($balance): bool {
+                if (! $balance) {
+                    return true;
+                }
+                $row = $balance->byAdvance[$entry->id] ?? null;
+
+                return $row && $row['outstanding'] > $row['pending_spend'] + $row['pending_return'];
+            })
             ->filter(fn (WorkOrderCashEntry $entry) => in_array($entry->kind, $kinds, true)
                 && ($status === null || $entry->status === $status)
                 && ($custodian === null || $entry->custodian_id === $custodian))
@@ -263,7 +288,7 @@ class TicketWorkOrderMaterialOrdersRelationManager extends RelationManager
             Tables\Actions\ActionGroup::make([
                 Tables\Actions\Action::make('cash_advance')->label('Serahkan Uang Belanja')
                     ->icon('heroicon-o-banknotes')
-                    ->visible(fn (WorkOrderMaterialOrder $record) => $this->mayCash($record, 'staff') && $this->getOwnerRecord()->status !== 'resolved')
+                    ->visible(fn (WorkOrderMaterialOrder $record) => $this->mayContinueCash($record, 'staff') && $this->getOwnerRecord()->status !== 'resolved')
                     ->fillForm(fn (WorkOrderMaterialOrder $record) => $this->cashForm($record))
                     ->form([
                         Forms\Components\Hidden::make('revision_id')->required(),
@@ -289,7 +314,7 @@ class TicketWorkOrderMaterialOrdersRelationManager extends RelationManager
                         $record, auth()->user(), (int) $data['revision_id'], (int) $data['entry_id'], 'team', $data['decision'] === 'confirmed', $data['reason'])),
                 Tables\Actions\Action::make('cash_expense')->label('Catat Belanja dan Unggah Nota')
                     ->icon('heroicon-o-receipt-percent')
-                    ->visible(fn (WorkOrderMaterialOrder $record) => $record->status === 'ordered' && $this->mayCash($record, 'team')
+                    ->visible(fn (WorkOrderMaterialOrder $record) => $record->status === 'ordered' && $this->mayContinueCash($record, 'team')
                         && $this->cashOptions($record, ['advance'], 'confirmed', auth()->id()) !== [])
                     ->fillForm(fn (WorkOrderMaterialOrder $record) => $this->cashForm($record) + ['vendor' => $record->vendor_name])
                     ->form([
@@ -337,7 +362,7 @@ class TicketWorkOrderMaterialOrdersRelationManager extends RelationManager
                     ->action(fn (WorkOrderMaterialOrder $record, array $data) => app(WorkOrderCashService::class)->decide(
                         $record, auth()->user(), (int) $data['revision_id'], (int) $data['entry_id'], 'staff', $data['decision'] === 'confirmed', $data['reason'])),
                 Tables\Actions\Action::make('cash_purchasing_done')->label('Belanja Sudah Selesai')
-                    ->visible(fn (WorkOrderMaterialOrder $record) => $record->status === 'ordered' && $this->mayCash($record, 'team'))
+                    ->visible(fn (WorkOrderMaterialOrder $record) => $record->status === 'ordered' && $this->mayContinueCash($record, 'team'))
                     ->fillForm(fn (WorkOrderMaterialOrder $record) => $this->revisionForm($record))
                     ->form([
                         Forms\Components\Hidden::make('revision_id')->required(),

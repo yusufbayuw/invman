@@ -505,6 +505,7 @@ class ViewTicket extends ViewRecord
                 ->label('Setujui & Tetapkan PIC')->icon('heroicon-o-check-badge')->color('success')
                 ->visible(fn (): bool => $this->getRecord()->maintenance !== null
                     && $this->getRecord()->status === 'open'
+                    && ! in_array($this->getRecord()->handlingPlan?->decision, WorkOrderHandlingService::NON_REPAIR, true)
                     && app(WorkOrderWorkflowService::class)->canPerform($this->getRecord(), auth()->user(), 'assign')
                     && ! $this->getRecord()->workOrderApprovals()->where('checkpoint', 'start')->whereIn('status', ['pending', 'rejected'])->exists())
                 ->form([
@@ -667,6 +668,7 @@ class ViewTicket extends ViewRecord
                 ->label('Override Penugasan')->icon('heroicon-o-shield-check')->color('warning')
                 ->visible(fn (): bool => $this->getRecord()->maintenance !== null
                     && $this->getRecord()->status === 'open'
+                    && ! in_array($this->getRecord()->handlingPlan?->decision, WorkOrderHandlingService::NON_REPAIR, true)
                     && $this->canOverrideSuperior())
                 ->form([
                     Forms\Components\Select::make('technician')->label('Petugas yang ditugaskan')
