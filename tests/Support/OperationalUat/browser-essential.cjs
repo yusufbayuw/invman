@@ -160,7 +160,8 @@ async function check(id, user, mobile, fn) {
         await layout();
         await page.screenshot({ path: path.join(out, 'essential-report-mobile.png') });
         await open('/admin/tiket/' + fixture.repair.id);
-        await page.getByText(/Pantau tahap dan riwayat penanganan|Tindakan tersedia:/).first().waitFor();
+        await page.getByText('Pantau tahap dan riwayat penanganan. Tindakan berikutnya muncul sesuai kewenangan Anda.', { exact: true }).waitFor();
+        assert.equal(await page.getByText(/Periksa tab Kebutuhan Material dan pembelian yang tersedia/).count(), 0);
         await open('/admin/work-order-workflows/create', 403);
         const foreign = legacy.tickets.find(ticket => ticket.title === 'QA Operational sd');
         assert.ok(foreign);
@@ -170,7 +171,7 @@ async function check(id, user, mobile, fn) {
     await check('technician-mobile-scope', fixture.actors.team.username, true, async () => {
         await page.locator('nav[aria-label="Pekerjaan sehari-hari"]').getByRole('link', { name: /Tugas Saya/ }).first().waitFor();
         await open('/admin/tiket/' + fixture.repair.id);
-        await page.getByText(/Periksa tab Kebutuhan Material|Tindakan tersedia:/).first().waitFor();
+        await page.getByText('Periksa tab Kebutuhan Material dan pembelian yang tersedia. Tindak lanjuti sesuai kewenangan Anda.', { exact: true }).waitFor();
         await open('/admin/ringkasan-perawatan', 403);
     });
     assert.equal(results.length, 4);

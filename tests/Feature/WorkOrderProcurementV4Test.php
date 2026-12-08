@@ -316,6 +316,16 @@ class WorkOrderProcurementV4Test extends TestCase
         $d = $this->fixture(cash: true, execution: true);
         $ticket = $this->start($d);
         $this->assertTrue($ticket->executionQcEnabled());
+
+        // Read access to material history must not suggest operational duties to the reporter.
+        Livewire::actingAs($d['reporter'])->test(ViewTicket::class, ['record' => $ticket->id])
+            ->assertSee('Pantau tahap dan riwayat penanganan.')
+            ->assertDontSee('Periksa tab Kebutuhan Material dan pembelian yang tersedia.');
+        Livewire::actingAs($d['team'])->test(ViewTicket::class, ['record' => $ticket->id])
+            ->assertSee('Periksa tab Kebutuhan Material dan pembelian yang tersedia.');
+        Livewire::actingAs($d['staff'])->test(ViewTicket::class, ['record' => $ticket->id])
+            ->assertSee('Periksa tab Kebutuhan Material dan pembelian yang tersedia.');
+
         $execution = app(\App\Services\WorkOrderExecutionService::class);
         $maintenance = app(TicketMaintenanceService::class);
         $line = $this->materials->addRequirement($ticket, $d['team'], 'Panel', 'lembar', 4);
