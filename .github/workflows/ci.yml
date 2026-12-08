@@ -23,7 +23,7 @@ jobs:
         if: github.event_name == 'pull_request' && github.event.pull_request.draft
         run: |
           echo '## Fast CI (draft PR)' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Full SQLite regression, dependency/security audits, lint and asset checks. MySQL and full browser UAT are deferred until ready for review or manual dispatch. Skipped release jobs are NOT release approval.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Full SQLite regression, dependency/security audits, lint and asset checks. MySQL and essential browser UAT run when ready for review; extended browser UAT is manual. Skipped checks are NOT merge approval.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout
         uses: actions/checkout@v4
       - name: Setup PHP
@@ -104,8 +104,9 @@ jobs:
         run: php artisan test --no-ansi
 
   mysql-regression:
-    # Draft development uses Fast CI. Every review-ready PR, manual run and
-    # push to main still executes the unchanged full MySQL release checks.
+    # Draft development uses Fast CI. Low-risk UI/test/docs changes get a
+    # targeted MySQL suite; other changes, main and manual runs get full regression.
+    # Every non-draft run retains schema, concurrency, revocation and upgrade probes.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     services:
@@ -125,6 +126,31 @@ jobs:
           --health-retries=8
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Determine conservative MySQL test scope
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          scope=full
+          if [[ "$EVENT_NAME" == pull_request && -n "$BASE_SHA" ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            # Compare the tested merge commit against its base. Unknown paths or
+            # an unavailable base retain full testing (no permissive fallback).
+            if changed=$(git diff --name-only "$BASE_SHA" HEAD) && [[ -n "$changed" ]]; then
+              scope=targeted
+              while IFS= read -r path; do
+                case "$path" in
+                  docs/*|.github/workflows/*|tests/Support/OperationalUat/*|resources/css/*|resources/js/*|resources/views/*|app/Filament/Widgets/*|app/Filament/Pages/RingkasanPerawatan.php|app/Filament/Pages/RingkasanPeminjaman.php) ;;
+                  *) scope=full; break ;;
+                esac
+              done <<< "$changed"
+            fi
+          fi
+          echo "mode=$scope" >> "$GITHUB_OUTPUT"
+          echo "MySQL regression scope: $scope (all database and authority probes retained)" >> "$GITHUB_STEP_SUMMARY"
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
@@ -151,8 +177,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - name: Full regression and concurrency on MySQL
+      - name: Risk-based regression and concurrency on MySQL
         env:
+          MYSQL_TEST_SCOPE: ${{ steps.scope.outputs.mode }}
           APP_ENV: testing
           APP_URL: http://invman.test
           DB_CONNECTION: mysql
@@ -163,7 +190,24 @@ jobs:
           DB_PASSWORD: local-ci-only
           INVMAN_CONCURRENCY_TEST: '1'
         run: |
-          php artisan test --no-ansi
+          if [[ "$MYSQL_TEST_SCOPE" == targeted ]]; then
+            php vendor/bin/phpunit --colors=never \
+              tests/Feature/MaintenanceReportingTest.php \
+              tests/Feature/WorkOrderConfigurationTest.php \
+              tests/Feature/DashboardPracticalActionsTest.php \
+              tests/Feature/DashboardWidgetRoundTripTest.php \
+              tests/Feature/RoleDashboardTest.php \
+              tests/Feature/RoleAndUnitAccessTest.php \
+              tests/Feature/ModuleManagerTest.php \
+              tests/Feature/AuthSessionReadinessTest.php \
+              tests/Feature/LoanBookingLifecycleTest.php \
+              tests/Feature/LoanReturnControlsTest.php \
+              tests/Feature/InventoryIdentityIntegrityTest.php \
+              tests/Feature/ItemInstanceAtomicTotalsTest.php \
+              tests/Feature/WorkOrderProcurementV4Test.php
+          else
+            php artisan test --no-ansi
+          fi
           # Isolate the opt-in two-process probe from fixtures left by tests.
           php artisan migrate:fresh --force --no-interaction
           php tests/Support/work-order-concurrency.php

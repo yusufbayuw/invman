@@ -4,18 +4,16 @@ This harness uses an archived application clone under the ignored `output/operat
 
 The workflow `.github/workflows/operational-uat.yml` is the reproducible reference: dependencies and frontend assets come from lockfiles; the application runs behind an isolated Nginx/PHP-FPM pool; Chromium logs in normally through the actual Turnstile widget/server verification with official test keys. Authentication, licensing, CSRF, authorization and the application's login limiter remain enabled. Logins are paced at least fifteen seconds apart. Local browser runs use installed Edge by default; set `UAT_BROWSER_CHANNEL=chromium` for the CI browser.
 
-Run the workflow on the reviewed branch to reproduce the complete synthetic QA sequence. Review-ready PRs and manual runs execute four independent parallel lanes; drafts continue to defer all browser jobs:
+## Verification cadence
 
-| Check | Coverage |
-| --- | --- |
-| `operational-uat` | Existing role sweep, desktop loans and Work Order (including dependent retest), hierarchy, cost, session/QR/polling, inventory transaction probes and backup/restore |
-| `operational-uat-mobile` | Existing role sweep, mobile loans and dependent Work Order touch retest |
-| `operational-uat-v4` | Desktop V4 journey, module hard-off/restore and controlled authenticated read load |
-| `operational-uat-v4-mobile` | Mobile V4 journey |
+- **Draft:** Fast CI (all SQLite tests, lint, assets and security audits).
+- **Ready PR:** essential browser UAT on one runner (mobile loan lifecycle with actual two-party receipts and database reconciliation; representative desktop/mobile G–I configuration, report, real scoped V4 approval and access denial). Real login and the existing 15-second pacing are retained. Only representative screenshots and failure evidence are captured by the new script. Existing loan evidence remains.
+- **MySQL:** ready PRs limited to documented UI/report, theme, harness, workflow or documentation paths use an explicit targeted regression suite; all other changes, main pushes and manual Quality Guard runs use full MySQL regression. All non-draft MySQL runs still check schema, concurrency, authority revocation and legacy upgrade. If the changed path or base cannot be determined, full regression is the fallback.
+- **Manual Operational UAT:** dispatch on the exact reviewed branch when broad workflow, security, performance or deployment rehearsal is needed. It retains the previous four independent isolated lanes: legacy desktop/mobile, V4 desktop/mobile, with module and controlled load checks on V4 desktop. This is not required for routine merge. No existing extended assertion or scenario is removed.
 
-Every lane uses its own disposable MySQL service and independently prepared synthetic application. The full role sweep runs before the dependent legacy SMP retest in both legacy lanes. The desktop security QR scenario stays after the loan lifecycle. In the V4 desktop lane, read load follows completed synthetic V4 transactions and the module restoration, not the previous legacy loan transaction dataset; the same ten identities, request levels and assertions remain, so capacity figures are not an identical historical benchmark. Queue/restore still operates on the populated legacy desktop database. All four non-skipped checks must pass at the exact candidate SHA; do not interpret a subset or a skipped draft run as release approval. Test steps depend on successful prerequisites instead of running unrelated work after a failure; evidence/diagnostic collection still runs even on failure. Each lane publishes a separately named artifact with its own tested source revision. No login rate limit or test assertion is changed.
+Merge gate: successful non-skipped php-tests, mysql-regression, and essential-browser-uat for the exact candidate; relevant extended tests remain required when a change's risk warrants them. Manual extended runs do not replace essential merge evidence. Review business acceptance and deployment readiness separately. A green synthetic run is not production capacity or user acceptance certification.
 
- Each PHP fixture refuses a database outside the isolated runtime or the exact CI QA schema. `prepare.php` refuses an existing environment file. Recovery refuses an existing restore target. Database dumps, generated passwords, environment files, cookie jars and signed QR payloads are not published.
+Each PHP fixture refuses a database outside the isolated runtime or the exact CI QA schema. `prepare.php` refuses an existing environment file. Recovery refuses an existing restore target. Database dumps, generated passwords, environment files, cookie jars and signed QR payloads are not published.
 
 The scripts deliberately distinguish evidence layers:
 

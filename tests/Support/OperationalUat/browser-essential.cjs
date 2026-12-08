@@ -1,0 +1,183 @@
+const { chromium } = require('../../../output/operational-uat-runtime/browser/node_modules/playwright');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const paceLogin = require('./login-pace.cjs');
+
+const root = path.resolve(__dirname, '../../..');
+const runtime = path.join(root, 'output/operational-uat-runtime');
+const out = path.join(root, 'docs/operational-readiness/evidence/2026-11-04');
+const base = 'http://127.0.0.1:8876';
+const results = [];
+let browser, password, page;
+const errors = [];
+const cli = mode => execFileSync(process.env.UAT_PHP || 'php', [path.join(__dirname, 'maintenance-v4-fixture.php'), mode], {
+    encoding: 'utf8', timeout: 60000, env: { ...process.env, INVMAN_V4_BROWSER_QA: '1' },
+});
+const redact = text => String(text).replace(/Qa![a-f0-9]{32}/g, '[REDACTED]')
+    .replace(/([?&](?:signature|token|key|secret)=)[^\s&"\\]+/gi, '$1[REDACTED]');
+
+async function save() {
+    await fs.writeFile(path.join(out, 'browser-essential.json'), JSON.stringify({
+        scope: 'Normal browser login; representative desktop/mobile roles; G-I and one V4 procurement decision; database state readback',
+        results, errors, pass: results.length === 4 && results.every(r => r.status === 'PASS') && !errors.length,
+    }, null, 2));
+}
+
+async function open(url, status = 200) {
+    const dest = new URL(url, base);
+    assert.equal(dest.origin, base);
+    const response = await page.goto(dest.toString(), { waitUntil: 'domcontentloaded' });
+    assert.equal(response.status(), status, dest.pathname);
+    if (status !== 200) return;
+    const close = page.locator('.pwa-onboarding__close');
+    if (await close.isVisible()) await close.click();
+    const overlay = page.locator('.fi-sidebar-close-overlay');
+    if (await overlay.isVisible()) {
+        const box = await overlay.boundingBox();
+        assert.ok(box);
+        await overlay.click({ position: { x: box.width - 12, y: Math.min(300, box.height / 2) } });
+        await overlay.waitFor({ state: 'hidden' });
+    }
+}
+
+async function login(user, mobile = false) {
+    await paceLogin();
+    const context = await browser.newContext(mobile
+        ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }
+        : { viewport: { width: 1366, height: 900 } });
+    page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    page.on('pageerror', error => errors.push(redact(error.message)));
+    page.on('response', response => {
+        const url = new URL(response.url());
+        if (url.origin === base && response.status() >= 500) errors.push(url.pathname + ' HTTP ' + response.status());
+    });
+    await open('/admin/login');
+    await page.locator('input[id="data.email"]').fill(user);
+    await page.locator('input[type=password]').fill(password);
+    await page.waitForFunction(() => !!document.querySelector('input[name="cf-turnstile-response"]')?.value, {}, { timeout: 30000 });
+    await page.getByRole('button', { name: 'Masuk', exact: true }).click();
+    await page.waitForURL(base + '/admin', { waitUntil: 'domcontentloaded', timeout: 45000 });
+    return context;
+}
+
+async function select(scope, suffix, label) {
+    const field = scope.locator('select[id$=".' + suffix + '"]').last();
+    await field.waitFor({ state: 'attached' });
+    const widget = scope.locator('.choices:has(select[id$=".' + suffix + '"])').last();
+    if (await widget.count()) {
+        await widget.locator('.choices__inner').click();
+        await widget.locator('.choices__list--dropdown .choices__item--choice').filter({ hasText: label }).first().click();
+    } else {
+        await field.selectOption({ label });
+    }
+}
+
+async function layout() {
+    const size = await page.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth }));
+    assert.ok(size.document <= size.viewport + 1, 'Horizontal document overflow: ' + JSON.stringify(size));
+}
+
+async function check(id, user, mobile, fn) {
+    let context;
+    try {
+        context = await login(user, mobile);
+        await fn();
+        assert.equal(errors.length, 0, 'Unexpected browser/runtime errors');
+        results.push({ id, status: 'PASS', viewport: page.viewportSize() });
+    } catch (error) {
+        results.push({ id, status: 'FAIL', error: redact(error.message) });
+        if (page) await page.screenshot({ path: path.join(out, id + '-error.png'), timeout: 10000,
+            mask: [page.locator('img[alt^="QR"]')] }).catch(() => {});
+        throw error;
+    } finally {
+        if (context) await context.close();
+        await save();
+    }
+}
+
+(async () => {
+    assert.equal(process.env.INVMAN_V4_BROWSER_QA, '1', 'Explicit synthetic QA required');
+    cli('prepare');
+    const fixture = JSON.parse(await fs.readFile(path.join(runtime, 'maintenance-v4-fixture.json'), 'utf8'));
+    const legacy = JSON.parse(await fs.readFile(path.join(out, 'fixtures.json'), 'utf8'));
+    password = (await fs.readFile(path.join(runtime, 'app/.env'), 'utf8')).match(/^SEEDED_USER_PASSWORD="([^"]+)"$/m)?.[1];
+    assert.ok(password);
+    browser = await chromium.launch({ headless: true });
+
+    await check('admin-report-and-preset', 'admin', false, async () => {
+        await open('/admin/ringkasan-perawatan');
+        await page.getByText('Laporan Masuk', { exact: true }).waitFor();
+        await page.getByText('Pekerjaan yang Melewati Tenggat', { exact: true }).waitFor();
+        await page.locator('canvas').first().waitFor({ state: 'visible' });
+        await layout();
+        await page.screenshot({ path: path.join(out, 'essential-report-desktop.png') });
+        await open('/admin/work-order-workflows/create');
+        await page.getByRole('button', { name: 'Gunakan Alur Standar V4', exact: true }).click();
+        const dialog = page.locator('.fi-modal-window:visible').last();
+        await dialog.waitFor();
+        await select(dialog, 'staff_title_id', 'Staf Fasilitas');
+        await select(dialog, 'supervisor_title_id', 'Supervisor Fasilitas');
+        await select(dialog, 'manager_title_id', 'Manager Fasilitas');
+        await dialog.getByRole('button', { name: 'Isi draft', exact: true }).click();
+        await dialog.waitFor({ state: 'hidden' });
+        await page.waitForFunction(() => [...document.querySelectorAll('input[id$=".label"]')].map(input => input.value).join('|')
+            === 'Persetujuan Supervisor|Persetujuan Manajer');
+        for (const flag of ['material_procurement_v4', 'cash_settlement_v4', 'execution_qc_v4', 'budget_backlog_v4']) {
+            assert.equal(await page.locator('button[role="switch"][id="data.' + flag + '"]').getAttribute('aria-checked'), 'true');
+        }
+        await page.screenshot({ path: path.join(out, 'essential-preset.png') });
+        // Never save or publish this draft. The real write/authorization tests are in PHPUnit.
+    });
+
+    await check('supervisor-shortcut-and-decision', fixture.actors.supervisor.username, false, async () => {
+        const shortcut = page.getByRole('link', { name: /Putuskan Pengadaan/ });
+        await shortcut.waitFor({ state: 'visible' });
+        await shortcut.click();
+        await page.waitForURL(url => url.pathname === new URL(fixture.urls.procurement, base).pathname);
+        const row = page.locator('tr').filter({ hasText: fixture.repair.number }).first();
+        await row.getByRole('button', { name: 'Keputusan Supervisor', exact: true }).click();
+        const dialog = page.locator('.fi-modal-window:visible').last();
+        await dialog.waitFor();
+        await select(dialog, 'decision', 'Setujui');
+        await dialog.locator('textarea[id$=".reason"]').fill('Synthetic essential browser approval.');
+        await dialog.locator('button[type=submit]').last().click();
+        await dialog.waitFor({ state: 'hidden' });
+        const state = JSON.parse(cli('state').trim().split('\n').at(-1));
+        assert.equal(state.order_status, 'manager_review');
+        await open('/admin');
+        assert.equal(await page.getByRole('link', { name: /Putuskan Pengadaan/ }).count(), 0);
+    });
+
+    await check('reporter-mobile-scope', fixture.actors.reporter.username, true, async () => {
+        await open('/admin/ringkasan-perawatan');
+        await page.getByText('Laporan Masuk', { exact: true }).waitFor();
+        await page.getByText('Pekerjaan yang Melewati Tenggat', { exact: true }).waitFor();
+        await layout();
+        await page.screenshot({ path: path.join(out, 'essential-report-mobile.png') });
+        await open('/admin/tiket/' + fixture.repair.id);
+        await page.getByText(/Pantau tahap dan riwayat penanganan|Tindakan tersedia:/).first().waitFor();
+        await open('/admin/work-order-workflows/create', 403);
+        const foreign = legacy.tickets.find(ticket => ticket.title === 'QA Operational sd');
+        assert.ok(foreign);
+        await open('/admin/tiket/' + foreign.id, 404);
+    });
+
+    await check('technician-mobile-scope', fixture.actors.team.username, true, async () => {
+        await page.getByRole('link', { name: /Tugas Saya/ }).first().waitFor();
+        await open('/admin/tiket/' + fixture.repair.id);
+        await page.getByText(/Periksa tab Kebutuhan Material|Tindakan tersedia:/).first().waitFor();
+        await open('/admin/ringkasan-perawatan', 403);
+    });
+    assert.equal(results.length, 4);
+    assert.equal(errors.length, 0);
+    console.log(JSON.stringify({ pass: true, scenarios: results.length }));
+})().catch(error => {
+    console.error(redact(error.message));
+    process.exitCode = 1;
+}).finally(async () => {
+    if (browser) await browser.close();
+    await save();
+});
