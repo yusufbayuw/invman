@@ -72,7 +72,7 @@ class MaintenanceReportingTest extends TestCase
     private function ticket(User $reporter, string $status, string $created, string $due, ?string $finished = null): Ticket
     {
         $ticket = new Ticket([
-            'number' => 'REPORT-'.Str::ulid(),
+            'number' => 'RPT-'.Str::ulid(),
             'ticket_category_id' => TicketCategory::query()->firstOrFail()->id,
             'reporter_id' => $reporter->id,
             'g001_m001_unit_id' => $reporter->g001_m001_unit_id,
