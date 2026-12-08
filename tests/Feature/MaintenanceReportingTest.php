@@ -47,6 +47,9 @@ class MaintenanceReportingTest extends TestCase
             'sla_measured' => 2, 'sla_on_time' => 1,
         ], RingkasanPerawatan::summary($filters));
         $this->assertSame(3, RingkasanPerawatan::summary($filters + ['unit_id' => $unit->id])['reported']);
+        $this->assertSame(RingkasanPerawatan::summary($filters), RingkasanPerawatan::summary([
+            'start_date' => '2026-12-01 00:00:00', 'end_date' => '2026-12-31 00:00:00',
+        ]));
         $this->get(RingkasanPerawatan::getUrl())->assertOk()->assertSee('Laporan Masuk')
             ->assertSee('Pekerjaan Terlambat')->assertSee('Pekerjaan yang Melewati Tenggat');
         Livewire::test(MaintenanceOverdueTickets::class, ['filters' => $filters])

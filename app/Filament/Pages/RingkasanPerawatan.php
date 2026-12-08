@@ -98,8 +98,9 @@ class RingkasanPerawatan extends BaseDashboard
         abort_unless(static::canAccess(), 403);
 
         $data = validator($filters, [
-            'start_date' => 'nullable|date_format:Y-m-d',
-            'end_date' => 'nullable|date_format:Y-m-d',
+            // Non-native Filament DatePicker exposes datetime strings in page filters.
+            'start_date' => 'nullable|date_format:Y-m-d,Y-m-d H:i:s',
+            'end_date' => 'nullable|date_format:Y-m-d,Y-m-d H:i:s',
             'unit_id' => 'nullable|integer|min:1',
         ])->validate();
 
@@ -107,9 +108,9 @@ class RingkasanPerawatan extends BaseDashboard
             ->when(auth()->user()->isFacility() && filled($data['unit_id'] ?? null),
                 fn (Builder $query) => $query->where('tickets.g001_m001_unit_id', $data['unit_id']))
             ->when($period && filled($data['start_date'] ?? null),
-                fn (Builder $query) => $query->whereDate('tickets.created_at', '>=', $data['start_date']))
+                fn (Builder $query) => $query->whereDate('tickets.created_at', '>=', substr($data['start_date'], 0, 10)))
             ->when($period && filled($data['end_date'] ?? null),
-                fn (Builder $query) => $query->whereDate('tickets.created_at', '<=', $data['end_date']));
+                fn (Builder $query) => $query->whereDate('tickets.created_at', '<=', substr($data['end_date'], 0, 10)));
     }
 
     public static function activeQuery(array $filters = []): Builder
