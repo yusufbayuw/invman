@@ -109,18 +109,44 @@ const input = (dialog, field, value) => dialog.locator('input[id$=".' + field + 
 const textarea = (dialog, field, value) => dialog.locator('textarea[id$=".' + field + '"]').last().fill(value);
 
 async function choose(dialog, field, value = null) {
+    // Filament globally uses searchable, preloaded Choices.js selects.
+    // The underlying select initially contains only the selected item or
+    // placeholder; available options live in the visible dropdown.
     const native = dialog.locator('select[id$=".' + field + '"]').last();
+    const widget = dialog.locator('.choices:has(select[id$=".' + field + '"]):visible').last();
+    const visibleNative = dialog.locator('select[id$=".' + field + '"]:visible').last();
     await native.waitFor({ state: 'attached' });
-    const selection = await native.locator('option').evaluateAll(options => options.filter(o => o.value && !o.disabled).map(o => ({ value: o.value, label: o.textContent.trim() })));
-    const selected = value === null ? selection[0] : selection.find(o => o.value === String(value));
-    assert.ok(selected, 'Expected selectable option in ' + field);
-    const widget = dialog.locator('.choices:has(select[id$=".' + field + '"])').last();
-    if (await widget.count()) {
+    await widget.or(visibleNative).first().waitFor({ state: 'visible' });
+
+    let selected;
+    if (await widget.isVisible()) {
         await press(widget.locator('.choices__inner'));
-        await press(widget.locator('.choices__list--dropdown .choices__item--choice').filter({ hasText: selected.label }).first());
+        const options = widget.locator('.choices__list--dropdown:visible .choices__item--choice[data-choice-selectable]:not([data-value=""]):not(.choices__placeholder):not([aria-disabled="true"])');
+        const candidates = value === null ? options : options.and(widget.locator('[data-value=' + JSON.stringify(String(value)) + ']'));
+        // Wait for Alpine/Choices hydration and asynchronous option population,
+        // not just attachment of the hidden native select.
+        await candidates.first().waitFor({ state: 'visible' });
+        assert.equal(await candidates.count(), 1, 'Expected one selectable option for ' + field + (value === null ? ' in the synthetic fixture' : ' = ' + value));
+        selected = await candidates.first().getAttribute('data-value');
+        assert.ok(selected, 'Visible choice must have a non-empty value for ' + field);
+        await press(candidates.first());
     } else {
-        await native.selectOption({ value: selected.value });
+        // A genuinely native visible select may be used by a future form.
+        // Never force the hidden Choices.js input.
+        const options = visibleNative.locator('option:not([value=""]):not(:disabled)');
+        const candidates = value === null ? options : options.and(visibleNative.locator('option[value=' + JSON.stringify(String(value)) + ']'));
+        await candidates.first().waitFor({ state: 'attached' });
+        assert.equal(await candidates.count(), 1, 'Expected one native selectable option for ' + field);
+        selected = await candidates.first().getAttribute('value');
+        assert.ok(selected, 'Native option must have a non-empty value for ' + field);
+        await visibleNative.selectOption({ value: selected });
     }
+    // Verify the value produced by the actual user interaction.
+    await dialog.page().waitForFunction(({ field, selected }) => {
+        const modal = [...document.querySelectorAll('.fi-modal-window')].filter(e => e.getClientRects().length).at(-1);
+        const select = [...(modal?.querySelectorAll('select') ?? [])].find(e => e.id.endsWith('.' + field));
+        return select?.value === selected;
+    }, { field, selected }, { timeout: 15000 });
 }
 const radio = (dialog, value) => dialog.locator('input[type=radio][value="' + value + '"]').last().check();
 async function upload(page, dialog, file) {
@@ -130,11 +156,12 @@ async function upload(page, dialog, file) {
     await dialog.locator('.filepond--item[data-filepond-item-state="processing-complete"]').first().waitFor({ state: 'visible', timeout: 30000 });
 }
 async function step(page, id, description, action) {
+    console.log('START ' + id + ': ' + description);
     const entry = { id, description, status: 'FAIL', evidence: id + '.png' };
     try {
         await action();
-        entry.status = 'PASS';
         entry.database = state();
+        entry.status = 'PASS';
     } catch (error) {
         entry.error = redact(error.message);
         entry.body = redact((await page.locator('body').innerText().catch(() => '')).slice(-3500));
@@ -142,7 +169,8 @@ async function step(page, id, description, action) {
     await page.screenshot({ path: path.join(out, entry.evidence), fullPage: true, mask: [page.locator('img[alt^="QR"]')] }).catch(() => {});
     results.push(entry);
     await fs.writeFile(path.join(out, 'browser-maintenance-v4.json'), JSON.stringify({ scope: 'synthetic staged preparation; actual browser actions for B–E; read-only database checks', viewport: viewport.viewport, touch: mobile, results }, null, 2));
-    assert.equal(entry.status, 'PASS', entry.error);
+    console.log(entry.status + ' ' + id + (entry.error ? ': ' + entry.error : ''));
+    assert.equal(entry.status, 'PASS', id + ': ' + (entry.error ?? ''));
 }
 const orders = 'Pembelian dan Pemeriksaan Material';
 const materials = 'Kebutuhan Material';
@@ -208,7 +236,7 @@ async function headerModal(page, kind, label, fill) {
     await step(team, 'V4-C-expense', 'Actual purchase and private invoice via browser upload', async () => {
         await orderModal(team, 'Catat Belanja dan Unggah Nota', async d => {
             await choose(d, 'advance_id'); await input(d, 'amount', 850000); await input(d, 'quantity', 2);
-            await input(d, 'invoice', 'QA-INVOICE-V4'); await upload(team, d, 'v4-invoice.png');
+            await input(d, 'vendor', 'Synthetic V4 shop'); await input(d, 'invoice', 'QA-INVOICE-V4'); await upload(team, d, 'v4-invoice.png');
         }, cashGroup);
         assert.equal(state().cash.pending_spend, 850000);
         assert.equal(state().cash.spent, 0);
