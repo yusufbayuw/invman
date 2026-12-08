@@ -34,8 +34,11 @@
     }
 
     .chatify-brand img {
-        width: 30px;
-        height: 30px;
+        width: auto;
+        height: auto;
+        max-width: 72px;
+        max-height: 30px;
+        flex-shrink: 0;
         border-radius: 8px;
         object-fit: contain;
         background: #fff;

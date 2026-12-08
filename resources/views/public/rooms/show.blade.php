@@ -11,7 +11,7 @@
         body { margin:0; background:#f6f7fb; color:var(--ink); font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
         .wrap { width:min(1080px,calc(100% - 32px)); margin:0 auto; padding:36px 0 56px; }
         header { display:flex; align-items:center; gap:16px; margin-bottom:26px; }
-        header img { width:56px; height:56px; object-fit:contain; }
+        header img { width:56px; height:56px; flex-shrink:0; object-fit:contain; }
         h1 { margin:0; font-size:clamp(1.65rem,4vw,2.35rem); letter-spacing:-.035em; }
         .eyebrow { margin:0 0 4px; color:var(--brand); font-size:.78rem; font-weight:800; letter-spacing:.12em; text-transform:uppercase; }
         .status { border:1px solid #bfdbfe; border-radius:18px; background:var(--busy-bg); padding:22px 24px; margin-bottom:24px; box-shadow:0 10px 32px rgba(16,24,40,.05); }

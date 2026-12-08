@@ -67,12 +67,12 @@ class ChatifyMessenger extends BaseChatifyMessenger
         $defaultAvatar = config('chatify.user_avatar.default');
 
         if (blank($userAvatarName) || $userAvatarName === $defaultAvatar) {
-            return asset(config('app.logo'));
+            return asset('images/app/fav.png');
         }
 
         if (filter_var($userAvatarName, FILTER_VALIDATE_URL)) {
             return basename((string) parse_url($userAvatarName, PHP_URL_PATH)) === $defaultAvatar
-                ? asset(config('app.logo'))
+                ? asset('images/app/fav.png')
                 : $userAvatarName;
         }
 
