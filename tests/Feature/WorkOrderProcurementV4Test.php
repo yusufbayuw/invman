@@ -382,12 +382,15 @@ class WorkOrderProcurementV4Test extends TestCase
         $this->denied(fn () => $execution->decide($ticket, $d['manager'], $r3->id, 'manager', true, 'Supervisor belum mengetahui.'));
         $this->denied(fn () => $maintenance->close($ticket, $d['staff'], true, 'Belum diketahui pimpinan.'));
         $this->grant($d['supervisor'], $d['titles']['manager'], $d['unit']);
-        Livewire::actingAs($d['supervisor'])->test(\App\Filament\Pages\PengetahuanHasilPekerjaan::class)
+        $this->actingAs($d['supervisor']);
+        $this->assertContains('Ketahui Hasil Pekerjaan', array_column(app(\App\Filament\Widgets\DashboardShortcuts::class)->shortcuts(), 'label'));
+        Livewire::test(\App\Filament\Pages\PengetahuanHasilPekerjaan::class)
             ->assertCanSeeTableRecords([$r3])
             ->callTableAction('acknowledge', $r3->getKey(), ['notes' => 'Supervisor mengetahui hasil QC.'])
             ->assertHasNoTableActionErrors();
         $this->denied(fn () => $execution->decide($ticket, $d['supervisor'], $r3->id, 'manager', true, 'Tidak boleh merangkap dua tahap.'));
         $this->assertFalse($execution->acknowledgementInbox($d['supervisor'])->exists());
+        $this->assertNotContains('Ketahui Hasil Pekerjaan', array_column(app(\App\Filament\Widgets\DashboardShortcuts::class)->shortcuts(), 'label'));
         Livewire::actingAs($d['manager'])->test(\App\Filament\Pages\PengetahuanHasilPekerjaan::class)
             ->assertCanSeeTableRecords([$r3])
             ->callTableAction('acknowledge', $r3->getKey(), ['notes' => 'Manajer mengetahui hasil perbaikan.'])
@@ -542,11 +545,16 @@ class WorkOrderProcurementV4Test extends TestCase
 
         $this->actingAs($d['supervisor'])->get(TicketResource::getUrl('view', ['record' => $ticket]))->assertNotFound();
         $this->get(PersetujuanPengadaan::getUrl())->assertOk();
+        $links = collect(app(\App\Filament\Widgets\DashboardShortcuts::class)->shortcuts());
+        $this->assertTrue($links->contains(fn ($link) => $link['label'] === 'Putuskan Pengadaan' && $link['url'] === PersetujuanPengadaan::getUrl()));
         Livewire::test(PersetujuanPengadaan::class)->assertCanSeeTableRecords([$order])
             ->assertSee('RKA-26-001')->assertTableActionHidden('decide_manager', $order->getKey())
             ->callTableAction('decide_supervisor', $order->getKey(), ['decision' => 'approved', 'reason' => 'Kebutuhan dan spesifikasi sesuai.'])
             ->assertHasNoTableActionErrors();
-        Livewire::actingAs($d['manager'])->test(PersetujuanPengadaan::class)
+        $this->assertNotContains('Putuskan Pengadaan', array_column(app(\App\Filament\Widgets\DashboardShortcuts::class)->shortcuts(), 'label'));
+        $this->actingAs($d['manager']);
+        $this->assertContains('Putuskan Pengadaan', array_column(app(\App\Filament\Widgets\DashboardShortcuts::class)->shortcuts(), 'label'));
+        Livewire::test(PersetujuanPengadaan::class)
             ->assertCanSeeTableRecords([$order])
             ->callTableAction('decide_manager', $order->getKey(), ['decision' => 'approved', 'reason' => 'Anggaran yang diajukan sesuai.'])
             ->assertHasNoTableActionErrors();

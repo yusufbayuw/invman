@@ -111,6 +111,9 @@ class AdminPanelProvider extends PanelProvider
                 DashboardShortcuts::class,
                 TicketAttentionWidget::class,
                 TechnicianTaskStats::class,
+                \App\Filament\Widgets\MaintenanceReportStats::class,
+                \App\Filament\Widgets\MaintenanceReportUnits::class,
+                \App\Filament\Widgets\MaintenanceOverdueTickets::class,
             ])
             ->widgets([
                 // Widgets\AccountWidget::class,

@@ -37,6 +37,59 @@ class ViewTicket extends ViewRecord
         return $record;
     }
 
+    public function getSubheading(): ?string
+    {
+        $ticket = $this->getRecord();
+        if (! $ticket->maintenance) {
+            return null;
+        }
+        if (in_array($ticket->status, ['closed', 'cancelled'], true)) {
+            return 'Penanganan telah ditutup. Lihat riwayat dan rincian laporan di bawah.';
+        }
+
+        // Reuse the real page actions and their existing visibility checks;
+        // this is guidance, not a second workflow or authorization rule.
+        $actions = collect($this->getCachedHeaderActions())->keyBy(fn (Actions\Action $action) => $action->getName());
+        $priorities = [
+            'reviseWorkOrderDisposition', 'reviseWorkOrder', 'reworkRejectedWorkOrder',
+            'receiveWorkOrder', 'assessWorkOrder', 'handlingPlan', 'recordWorkOrderEstimate',
+            'workOrderApproval', 'acknowledgeNoRepair', 'closeWithoutRepair',
+            'approveMaintenance', 'acceptMaintenance', 'vendorDispatch', 'vendorResult', 'vendorInspection',
+            'verifyExecution', 'verifyMaintenance', 'closeMaintenance',
+        ];
+        foreach ($priorities as $name) {
+            $action = $actions->get($name);
+            if (! $action || ! $action->isVisible() || $action->isDisabled()) {
+                continue;
+            }
+            if (($name === 'assessWorkOrder' && $ticket->workOrderAssessments()->exists())
+                || ($name === 'handlingPlan' && $ticket->handlingPlan)) {
+                continue; // Don't prioritize repeated optional input.
+            }
+
+            return 'Tindakan tersedia: '.$action->getLabel().'. Baca rincian tiket sebelum melanjutkan.';
+        }
+
+        if ($ticket->budgetBacklogEnabled() && ($backlog = $actions->get('recordRkaBacklog'))
+            && $backlog->isVisible() && ! $backlog->isDisabled()) {
+            return 'Tindakan tersedia: Periksa RKA & Catat Tindak Lanjut. Periksa dokumen anggaran sebelum mencatat.';
+        }
+
+        if ($ticket->usesAdvancedWorkflow() && in_array($ticket->status, ['in_progress', 'waiting_parts'], true)
+            && \App\Filament\Resources\RelationManagers\TicketWorkOrderMaterialsRelationManager::canViewForRecord($ticket, static::class)) {
+            return 'Periksa tab Kebutuhan Material dan pembelian yang tersedia. Catat progres atau hasil jika pekerjaan siap.';
+        }
+
+        foreach (['resumeWork', 'finishMaintenance'] as $name) {
+            $action = $actions->get($name);
+            if ($action && $action->isVisible() && ! $action->isDisabled()) {
+                return 'Tindakan tersedia: '.$action->getLabel().'. Baca rincian tiket sebelum melanjutkan.';
+            }
+        }
+
+        return 'Pantau tahap dan riwayat penanganan. Tindakan berikutnya muncul sesuai kewenangan Anda.';
+    }
+
     protected function afterActionCalled(): void
     {
         parent::afterActionCalled();

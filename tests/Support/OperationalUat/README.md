@@ -4,7 +4,18 @@ This harness uses an archived application clone under the ignored `output/operat
 
 The workflow `.github/workflows/operational-uat.yml` is the reproducible reference: dependencies and frontend assets come from lockfiles; the application runs behind an isolated Nginx/PHP-FPM pool; Chromium logs in normally through the actual Turnstile widget/server verification with official test keys. Authentication, licensing, CSRF, authorization and the application's login limiter remain enabled. Logins are paced at least fifteen seconds apart. Local browser runs use installed Edge by default; set `UAT_BROWSER_CHANNEL=chromium` for the CI browser.
 
-Run the workflow on the reviewed branch to reproduce the complete synthetic QA sequence. Each PHP fixture refuses a database outside the isolated runtime or the exact CI QA schema. `prepare.php` refuses an existing environment file. Recovery refuses an existing restore target. Database dumps, generated passwords, environment files, cookie jars and signed QR payloads are not published.
+Run the workflow on the reviewed branch to reproduce the complete synthetic QA sequence. Review-ready PRs and manual runs execute four independent parallel lanes; drafts continue to defer all browser jobs:
+
+| Check | Coverage |
+| --- | --- |
+| `operational-uat` | Existing role sweep, desktop loans and Work Order (including dependent retest), hierarchy, cost, session/QR/polling, inventory transaction probes and backup/restore |
+| `operational-uat-mobile` | Existing role sweep, mobile loans and dependent Work Order touch retest |
+| `operational-uat-v4` | Desktop V4 journey, module hard-off/restore and controlled authenticated read load |
+| `operational-uat-v4-mobile` | Mobile V4 journey |
+
+Every lane uses its own disposable MySQL service and independently prepared synthetic application. The full role sweep runs before the dependent legacy SMP retest in both legacy lanes. The desktop security QR scenario stays after the loan lifecycle. In the V4 desktop lane, read load follows completed synthetic V4 transactions and the module restoration, not the previous legacy loan transaction dataset; the same ten identities, request levels and assertions remain, so capacity figures are not an identical historical benchmark. Queue/restore still operates on the populated legacy desktop database. All four non-skipped checks must pass at the exact candidate SHA; do not interpret a subset or a skipped draft run as release approval. Test steps depend on successful prerequisites instead of running unrelated work after a failure; evidence/diagnostic collection still runs even on failure. Each lane publishes a separately named artifact with its own tested source revision. No login rate limit or test assertion is changed.
+
+ Each PHP fixture refuses a database outside the isolated runtime or the exact CI QA schema. `prepare.php` refuses an existing environment file. Recovery refuses an existing restore target. Database dumps, generated passwords, environment files, cookie jars and signed QR payloads are not published.
 
 The scripts deliberately distinguish evidence layers:
 

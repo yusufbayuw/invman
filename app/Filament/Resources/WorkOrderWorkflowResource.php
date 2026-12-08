@@ -84,8 +84,11 @@ class WorkOrderWorkflowResource extends Resource
                     .($get('dispatch_job_title_id') ? 'Dispatch teknisi lintas unit untuk laporan tanpa aset dapat diizinkan hanya untuk pemegang jabatan yang sesuai.' : 'Tidak ada kewenangan dispatch lintas unit tambahan.')),
             Forms\Components\Repeater::make('steps')->label('Tahapan persetujuan')
                 ->schema([
-                    Forms\Components\TextInput::make('key')->label('Kode unik (huruf kecil)')->required()->regex('/^[a-z][a-z0-9_]{0,59}$/')
-                        ->helperText('Identitas permanen tahap pada workflow. Harus unik, huruf kecil/angka/garis bawah, dan tidak boleh sama dengan tahap lain.'),
+                    // Identity is generated once for a new stage and retained on edit/reorder.
+                    Forms\Components\Hidden::make('key')
+                        ->default(fn (): string => 'step_'.str_replace('-', '_', (string) \Illuminate\Support\Str::uuid()))
+                        ->dehydrateStateUsing(fn ($state): string => filled($state)
+                            ? (string) $state : 'step_'.str_replace('-', '_', (string) \Illuminate\Support\Str::uuid())),
                     Forms\Components\TextInput::make('label')->label('Nama tahap')->required()->maxLength(150)
                         ->helperText('Label keputusan yang dibaca approver dan dicatat pada riwayat tiket.'),
                     Forms\Components\Toggle::make('requires_estimate')->label('Menyetujui vendor & nominal estimasi')->live()
@@ -114,6 +117,9 @@ class WorkOrderWorkflowResource extends Resource
                             .($get('requires_estimate') ? ' Versi estimasi vendor/biaya terbaru juga wajib disetujui.' : ''))
                         ->columnSpanFull(),
                 ])->columns(2)->minItems(1)->maxItems(12)->reorderable()
+                ->addActionLabel('Tambah tahap persetujuan')
+                ->itemLabel(fn (array $state): string => filled($state['label'] ?? null) ? $state['label'] : 'Tahap baru')
+                ->collapsible()
                 ->helperText('Urutan tahap menentukan urutan keputusan. Semua tahap wajib disetujui sesuai checkpoint; perubahan baru berlaku setelah versi draft dipublikasikan.'),
         ]);
     }

@@ -504,10 +504,12 @@ class WorkOrderRevisionTest extends TestCase
         $this->actingAs($d['manager']);
         $page = Livewire::test(ViewTicket::class, ['record' => $ticket->id])
             ->assertActionVisible('receiveWorkOrder')
+            ->assertSee('Tindakan tersedia: Terima Laporan Kerusakan.')
             ->assertActionHidden('assessWorkOrder')
             ->callAction('receiveWorkOrder')->assertHasNoActionErrors()
             ->assertActionHidden('receiveWorkOrder')
             ->assertActionVisible('assessWorkOrder')
+            ->assertSee('Tindakan tersedia: Catat Penilaian Awal.')
             ->callAction('assessWorkOrder', ['expected_version' => 0] + $data)->assertHasNoActionErrors();
         $receipt = $ticket->workOrderIntake()->sole();
         $first = $ticket->workOrderAssessments()->sole();
@@ -589,6 +591,8 @@ class WorkOrderRevisionTest extends TestCase
         $this->assertSame(1, $second->notifications()->count());
 
         $this->actingAs($participant);
+        $links = collect(app(\App\Filament\Widgets\DashboardShortcuts::class)->shortcuts());
+        $this->assertTrue($links->contains(fn ($link) => $link['label'] === 'Jawab Pendapat Teknis' && $link['url'] === PendapatTeknis::getUrl()));
         $this->get(PendapatTeknis::getUrl())->assertOk()->assertSee($question)->assertDontSee($questionForSecond)
             ->assertDontSee($ticket->description);
         $this->get(TicketResource::getUrl('view', ['record' => $ticket]))->assertOk()->assertDontSee($questionForSecond);
@@ -601,6 +605,7 @@ class WorkOrderRevisionTest extends TestCase
                 'evidence_reference' => 'Catatan lapangan referensi B-12.',
             ])->assertHasNoTableActionErrors();
         $this->assertSame('responded', $first->fresh()->status);
+        $this->assertNotContains('Jawab Pendapat Teknis', array_column(app(\App\Filament\Widgets\DashboardShortcuts::class)->shortcuts(), 'label'));
         $this->assertSame('Catatan lapangan referensi B-12.', $first->fresh()->evidence_reference);
         $this->assertSame(1, $manager->notifications()->count());
         $this->deny(fn () => $service->respond($first, $participant, 'Jawaban awal tidak boleh ditimpa.', null));

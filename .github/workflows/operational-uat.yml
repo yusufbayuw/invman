@@ -14,11 +14,25 @@ jobs:
     # A draft is a development candidate, not an approved release.
     # Do not start services or browsers for ordinary draft PR updates.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    name: ${{ matrix.viewport == 'desktop' && 'operational-uat' || 'operational-uat-mobile' }}
+    name: ${{ matrix.name }}
     strategy:
       fail-fast: false
+      # Separate independent journeys rather than bypassing auth or deleting tests.
+      # Every lane owns its runner, MySQL service, runtime, login limiter and evidence.
       matrix:
-        viewport: [desktop, mobile]
+        include:
+          - name: operational-uat
+            suite: legacy
+            viewport: desktop
+          - name: operational-uat-mobile
+            suite: legacy
+            viewport: mobile
+          - name: operational-uat-v4
+            suite: maintenance
+            viewport: desktop
+          - name: operational-uat-v4-mobile
+            suite: maintenance
+            viewport: mobile
     runs-on: ubuntu-latest
     timeout-minutes: 45
     services:
@@ -72,20 +86,21 @@ jobs:
       - name: Start isolated Nginx and PHP-FPM
         run: bash tests/Support/OperationalUat/serve-ci.sh
       - name: Real browser UAT
+        if: matrix.suite == 'legacy'
         env:
           UAT_BROWSER_CHANNEL: chromium
         run: node tests/Support/OperationalUat/browser-smoke.cjs
       - name: Two-party item room and vehicle browser lifecycle
-        if: always()
+        if: matrix.suite == 'legacy'
         env:
           UAT_BROWSER_CHANNEL: chromium
           UAT_VIEWPORT: ${{ matrix.viewport }}
         run: node tests/Support/OperationalUat/browser-loans.cjs
       - name: Reconcile browser stock and two-party receipts
-        if: always()
+        if: always() && matrix.suite == 'legacy'
         run: php tests/Support/OperationalUat/browser-invariants.php
       - name: Preserve early loan diagnostic evidence
-        if: always()
+        if: always() && matrix.suite == 'legacy'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.viewport == 'desktop' && 'loan-diagnostic' || 'loan-mobile-diagnostic' }}-${{ github.sha }}
@@ -99,62 +114,62 @@ jobs:
             docs/operational-readiness/evidence/2026-11-04/*-sidebar-before-tap.png
           retention-days: 30
       - name: Operational browser roles and Work Order
-        if: always()
+        if: matrix.suite == 'legacy'
         env:
           UAT_BROWSER_CHANNEL: chromium
         run: node tests/Support/OperationalUat/browser-operational.cjs
       - name: Work Order browser fix retest across unit SMP
-        if: always()
+        if: matrix.suite == 'legacy'
         env:
           UAT_BROWSER_CHANNEL: chromium
           UAT_VIEWPORT: ${{ matrix.viewport }}
         run: node tests/Support/OperationalUat/browser-work-order-retest.cjs
       - name: Hierarchical recovery audit and responsive ticket actions
-        if: always() && matrix.viewport == 'desktop'
+        if: matrix.suite == 'legacy' && matrix.viewport == 'desktop'
         env:
           UAT_BROWSER_CHANNEL: chromium
         run: node tests/Support/OperationalUat/browser-hierarchy.cjs
       - name: Workflow publication and versioned cost approval in browser
-        if: always() && matrix.viewport == 'desktop'
+        if: matrix.suite == 'legacy' && matrix.viewport == 'desktop'
         env:
           UAT_BROWSER_CHANNEL: chromium
         run: node tests/Support/OperationalUat/browser-cost.cjs
       - name: Browser session revocation and Livewire polling
-        if: always() && matrix.viewport == 'desktop'
+        if: matrix.suite == 'legacy' && matrix.viewport == 'desktop'
         env:
           UAT_BROWSER_CHANNEL: chromium
         run: node tests/Support/OperationalUat/browser-security.cjs
+      - name: Maintenance V4 cash, execution and RKA browser journeys
+        if: matrix.suite == 'maintenance'
+        env:
+          UAT_BROWSER_CHANNEL: chromium
+          UAT_VIEWPORT: ${{ matrix.viewport }}
+          INVMAN_V4_BROWSER_QA: '1'
+        run: node tests/Support/OperationalUat/browser-maintenance-v4.cjs
       - name: Module management browser UAT and role boundaries
-        if: always() && matrix.viewport == 'desktop'
+        if: matrix.suite == 'maintenance' && matrix.viewport == 'desktop'
         env:
           UAT_BROWSER_CHANNEL: chromium
         run: node tests/Support/OperationalUat/browser-modules.cjs
       - name: Controlled authenticated read load
-        if: always() && matrix.viewport == 'desktop'
+        if: matrix.suite == 'maintenance' && matrix.viewport == 'desktop'
         env:
           UAT_BROWSER_CHANNEL: chromium
         run: |
           php tests/Support/OperationalUat/load-metrics.php before
           node tests/Support/OperationalUat/http-load.cjs
       - name: Capture database counters after load
-        if: always() && matrix.viewport == 'desktop'
+        if: always() && matrix.suite == 'maintenance' && matrix.viewport == 'desktop'
         run: php tests/Support/OperationalUat/load-metrics.php after
       - name: Concurrent inventory transaction probes
-        if: always() && matrix.viewport == 'desktop'
+        if: matrix.suite == 'legacy' && matrix.viewport == 'desktop'
         run: php tests/Support/OperationalUat/transaction-probes.php
       - name: Queue scheduler and backup restore rehearsal
-        if: always() && matrix.viewport == 'desktop'
+        if: matrix.suite == 'legacy' && matrix.viewport == 'desktop'
         run: php tests/Support/OperationalUat/infra-recovery.php
       - name: Capture database invariants after operations
-        if: always() && matrix.viewport == 'desktop'
+        if: always() && matrix.suite == 'legacy' && matrix.viewport == 'desktop'
         run: php tests/Support/OperationalUat/state.php
-      - name: Maintenance V4 cash, execution and RKA browser journeys
-        if: always()
-        env:
-          UAT_BROWSER_CHANNEL: chromium
-          UAT_VIEWPORT: ${{ matrix.viewport }}
-          INVMAN_V4_BROWSER_QA: '1'
-        run: node tests/Support/OperationalUat/browser-maintenance-v4.cjs
       - name: Collect sanitized server evidence
         if: always()
         run: php tests/Support/OperationalUat/collect-runtime.php
@@ -162,7 +177,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.viewport == 'desktop' && 'operational-uat' || 'operational-uat-mobile' }}-${{ github.sha }}
+          name: ${{ matrix.name }}-${{ github.sha }}
           path: docs/operational-readiness/evidence/2026-11-04
           retention-days: 30
 

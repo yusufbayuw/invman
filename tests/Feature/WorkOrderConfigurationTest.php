@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Filament\Resources\WorkOrderWorkflowResource\Pages\CreateWorkflow;
+use App\Filament\Resources\WorkOrderWorkflowResource\Pages\EditWorkflow;
 use App\Models\G001M001Unit;
 use App\Models\User;
 use App\Models\WorkOrderAssignment;
@@ -9,6 +11,8 @@ use App\Models\WorkOrderJobTitle;
 use App\Models\WorkOrderWorkflow;
 use App\Services\WorkOrderWorkflowService;
 use Database\Seeders\RoleSeeder;
+use Filament\Facades\Filament;
+use Livewire\Livewire;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
@@ -90,6 +94,51 @@ class WorkOrderConfigurationTest extends TestCase
             'work_order_job_title_id' => $title->id]);
         $this->expectException(ValidationException::class);
         $assignment->update(['supervisor_user_id' => $a->id]);
+    }
+
+    public function test_standard_v4_preset_prepares_a_draft_without_publishing_or_granting_authority(): void
+    {
+        $this->seed(RoleSeeder::class);
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        $admin = User::factory()->create();
+        $admin->assignRole(config('role.admin'));
+        $unit = G001M001Unit::query()->create(['name' => 'Pilot V4']);
+        $titles = collect(['Staff', 'Supervisor', 'Manager'])->map(
+            fn (string $name) => WorkOrderJobTitle::query()->create(['name' => $name])
+        );
+        [$staff, $supervisor, $manager] = $titles->pluck('id')->all();
+
+        $component = Livewire::actingAs($admin)->test(CreateWorkflow::class)
+            ->fillForm(['g001_m001_unit_id' => $unit->id])
+            ->callAction('standardV4', data: [
+                'staff_title_id' => $staff,
+                'supervisor_title_id' => $supervisor,
+                'manager_title_id' => $manager,
+            ])->assertHasNoActionErrors()
+            ->assertFormSet([
+                'g001_m001_unit_id' => $unit->id,
+                'assign_job_title_id' => $staff,
+                'close_job_title_id' => $staff,
+                'material_procurement_v4' => true,
+                'cash_settlement_v4' => true,
+                'execution_qc_v4' => true,
+                'budget_backlog_v4' => true,
+            ]);
+        $this->assertSame(0, WorkOrderWorkflow::query()->count());
+        $component->call('create')->assertHasNoFormErrors();
+        $workflow = WorkOrderWorkflow::query()->sole();
+        $this->assertSame('draft', $workflow->status);
+        $this->assertSame([$supervisor, $manager], array_column($workflow->steps, 'job_title_id'));
+        $this->assertSame(0, WorkOrderAssignment::query()->count());
+
+        // Existing identity survives a normal draft edit; no new IDs for old stages.
+        $steps = $workflow->steps;
+        $steps[0]['label'] = 'Diperiksa Supervisor';
+        Livewire::actingAs($admin)->test(EditWorkflow::class, ['record' => $workflow->getRouteKey()])
+            ->fillForm(['steps' => $steps])->call('save')->assertHasNoFormErrors();
+        $this->assertSame(array_column($steps, 'key'), array_column($workflow->fresh()->steps, 'key'));
+        $this->assertSame('Diperiksa Supervisor', $workflow->fresh()->steps[0]['label']);
+        $this->assertSame('draft', $workflow->fresh()->status);
     }
 
     public function test_invalid_or_duplicate_workflow_steps_are_rejected(): void
