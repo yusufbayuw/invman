@@ -60,6 +60,8 @@ async function login(user, mobile = false) {
     await page.waitForFunction(() => !!document.querySelector('input[name="cf-turnstile-response"]')?.value, {}, { timeout: 30000 });
     await page.getByRole('button', { name: 'Masuk', exact: true }).click();
     await page.waitForURL(base + '/admin', { waitUntil: 'domcontentloaded', timeout: 45000 });
+    await open('/admin');
+    await page.getByRole('heading', { level: 1 }).first().waitFor();
     return context;
 }
 
@@ -133,7 +135,7 @@ async function check(id, user, mobile, fn) {
     });
 
     await check('supervisor-shortcut-and-decision', fixture.actors.supervisor.username, false, async () => {
-        const shortcut = page.getByRole('link', { name: /Putuskan Pengadaan/ });
+        const shortcut = page.locator('nav[aria-label="Pekerjaan sehari-hari"]').getByRole('link', { name: /Putuskan Pengadaan/ });
         await shortcut.waitFor({ state: 'visible' });
         await shortcut.click();
         await page.waitForURL(url => url.pathname === new URL(fixture.urls.procurement, base).pathname);
@@ -148,7 +150,7 @@ async function check(id, user, mobile, fn) {
         const state = JSON.parse(cli('state').trim().split('\n').at(-1));
         assert.equal(state.order_status, 'manager_review');
         await open('/admin');
-        assert.equal(await page.getByRole('link', { name: /Putuskan Pengadaan/ }).count(), 0);
+        assert.equal(await page.locator('nav[aria-label="Pekerjaan sehari-hari"]').getByRole('link', { name: /Putuskan Pengadaan/ }).count(), 0);
     });
 
     await check('reporter-mobile-scope', fixture.actors.reporter.username, true, async () => {
@@ -166,7 +168,7 @@ async function check(id, user, mobile, fn) {
     });
 
     await check('technician-mobile-scope', fixture.actors.team.username, true, async () => {
-        await page.getByRole('link', { name: /Tugas Saya/ }).first().waitFor();
+        await page.locator('nav[aria-label="Pekerjaan sehari-hari"]').getByRole('link', { name: /Tugas Saya/ }).first().waitFor();
         await open('/admin/tiket/' + fixture.repair.id);
         await page.getByText(/Periksa tab Kebutuhan Material|Tindakan tersedia:/).first().waitFor();
         await open('/admin/ringkasan-perawatan', 403);

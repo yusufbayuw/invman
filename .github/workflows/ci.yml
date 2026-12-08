@@ -139,11 +139,11 @@ jobs:
           if [[ "$EVENT_NAME" == pull_request && -n "$BASE_SHA" ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             # Compare the tested merge commit against its base. Unknown paths or
             # an unavailable base retain full testing (no permissive fallback).
-            if changed=$(git diff --name-only "$BASE_SHA" HEAD) && [[ -n "$changed" ]]; then
+            if changed=$(git diff --no-renames --name-only "$BASE_SHA" HEAD) && [[ -n "$changed" ]]; then
               scope=targeted
               while IFS= read -r path; do
                 case "$path" in
-                  docs/*|.github/workflows/*|tests/Support/OperationalUat/*|resources/css/*|resources/js/*|resources/views/*|app/Filament/Widgets/*|app/Filament/Pages/RingkasanPerawatan.php|app/Filament/Pages/RingkasanPeminjaman.php) ;;
+                  docs/*|.github/workflows/*|tests/Support/OperationalUat/*|resources/css/*|resources/views/filament/widgets/*|app/Filament/Widgets/*|app/Filament/Pages/RingkasanPerawatan.php|app/Filament/Pages/RingkasanPeminjaman.php) ;;
                   *) scope=full; break ;;
                 esac
               done <<< "$changed"
