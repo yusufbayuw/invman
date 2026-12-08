@@ -16,6 +16,7 @@ use App\Services\WorkOrderConsultationService;
 use App\Services\WorkOrderEstimateService;
 use App\Services\WorkOrderHandlingService;
 use App\Services\WorkOrderIntakeService;
+use App\Services\WorkOrderMaterialsService;
 use App\Services\WorkOrderRevisionService;
 use App\Services\WorkOrderWorkflowService;
 use Filament\Actions;
@@ -76,8 +77,10 @@ class ViewTicket extends ViewRecord
         }
 
         if ($ticket->usesAdvancedWorkflow() && in_array($ticket->status, ['in_progress', 'waiting_parts'], true)
-            && \App\Filament\Resources\RelationManagers\TicketWorkOrderMaterialsRelationManager::canViewForRecord($ticket, static::class)) {
-            return 'Periksa tab Kebutuhan Material dan pembelian yang tersedia. Catat progres atau hasil jika pekerjaan siap.';
+            && \App\Filament\Resources\RelationManagers\TicketWorkOrderMaterialsRelationManager::canViewForRecord($ticket, static::class)
+            && (app(WorkOrderMaterialsService::class)->mayManage($ticket, auth()->user())
+                || app(WorkOrderMaterialsService::class)->mayManage($ticket, auth()->user(), true))) {
+            return 'Periksa tab Kebutuhan Material dan pembelian yang tersedia. Tindak lanjuti sesuai kewenangan Anda.';
         }
 
         foreach (['resumeWork', 'finishMaintenance'] as $name) {

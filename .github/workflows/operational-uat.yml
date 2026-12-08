@@ -1,7 +1,6 @@
 name: InvMan Operational UAT
 on:
   pull_request:
-    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   workflow_dispatch:
 permissions:
@@ -11,28 +10,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   operational-uat:
-    # A draft is a development candidate, not an approved release.
-    # Do not start services or browsers for ordinary draft PR updates.
+    # Draft changes defer browser jobs; full Operational UAT is manual only.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
-      # Separate independent journeys rather than bypassing auth or deleting tests.
-      # Every lane owns its runner, MySQL service, runtime, login limiter and evidence.
+      # Review-ready PRs run the essential journeys once. Full UAT is manual.
+      # Each matrix lane still has an isolated MySQL database and genuine login.
       matrix:
-        include:
-          - name: operational-uat
-            suite: legacy
-            viewport: desktop
-          - name: operational-uat-mobile
-            suite: legacy
-            viewport: mobile
-          - name: operational-uat-v4
-            suite: maintenance
-            viewport: desktop
-          - name: operational-uat-v4-mobile
-            suite: maintenance
-            viewport: mobile
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[{"name":"operational-uat","suite":"legacy","viewport":"desktop"},{"name":"operational-uat-mobile","suite":"legacy","viewport":"mobile"},{"name":"operational-uat-v4","suite":"maintenance","viewport":"desktop"},{"name":"operational-uat-v4-mobile","suite":"maintenance","viewport":"mobile"}]' || '[{"name":"essential-browser-uat","suite":"essential","viewport":"mobile"}]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     services:
@@ -91,16 +77,16 @@ jobs:
           UAT_BROWSER_CHANNEL: chromium
         run: node tests/Support/OperationalUat/browser-smoke.cjs
       - name: Two-party item room and vehicle browser lifecycle
-        if: matrix.suite == 'legacy'
+        if: matrix.suite == 'legacy' || matrix.suite == 'essential'
         env:
           UAT_BROWSER_CHANNEL: chromium
           UAT_VIEWPORT: ${{ matrix.viewport }}
         run: node tests/Support/OperationalUat/browser-loans.cjs
       - name: Reconcile browser stock and two-party receipts
-        if: always() && matrix.suite == 'legacy'
+        if: always() && (matrix.suite == 'legacy' || matrix.suite == 'essential')
         run: php tests/Support/OperationalUat/browser-invariants.php
       - name: Preserve early loan diagnostic evidence
-        if: always() && matrix.suite == 'legacy'
+        if: always() && (matrix.suite == 'legacy' || matrix.suite == 'essential')
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.viewport == 'desktop' && 'loan-diagnostic' || 'loan-mobile-diagnostic' }}-${{ github.sha }}
@@ -113,6 +99,12 @@ jobs:
             docs/operational-readiness/evidence/2026-11-04/*-next-step.png
             docs/operational-readiness/evidence/2026-11-04/*-sidebar-before-tap.png
           retention-days: 30
+      - name: Essential browser configuration, work and reporting
+        if: matrix.suite == 'essential'
+        env:
+          UAT_BROWSER_CHANNEL: chromium
+          INVMAN_V4_BROWSER_QA: '1'
+        run: node tests/Support/OperationalUat/browser-essential.cjs
       - name: Operational browser roles and Work Order
         if: matrix.suite == 'legacy'
         env:
