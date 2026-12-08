@@ -49,20 +49,41 @@ php artisan db:seed --class=InvManBusinessScenarioSeeder
 php artisan test --filter=InvManBusinessScenarioSeederTest
 ```
 
-Seeder pendamping menambah 5 kendaraan (termasuk bus dengan kebutuhan kenek), 10 ruangan pada 5 gedung/lantai, 10 draf peminjaman ruangan/kendaraan, serta 9 pengajuan yang mencakup `submitted`, `approved`, `rejected`, `partially_approved`, `cancelled`, `checked_out`, `return_requested`, dan `returned`. Persetujuan dilakukan melalui `LoanRequestService`; serah-terima awal melalui `LoanCheckoutService` oleh pengelola dan dikonfirmasi peminjam; pengembalian juga memerlukan konfirmasi pihak kedua.
+Seeder pendamping menambah 5 kendaraan (termasuk bus yang disetujui dengan pengemudi dan kenek), 12 ruangan pada 5 gedung/lantai, 10 draf peminjaman ruangan/kendaraan, serta 12 pengajuan yang mencakup `submitted`, `approved`, `rejected`, `partially_approved`, `cancelled`, `checked_out`, `return_requested`, dan `returned`. Persetujuan dilakukan melalui `LoanRequestService`; serah-terima awal melalui `LoanCheckoutService` oleh pengelola dan dikonfirmasi peminjam; pengembalian juga memerlukan konfirmasi pihak kedua.
 
-Terdapat 7 tiket laporan kerusakan melalui `TicketService` dan `TicketMaintenanceService`: `open`, `triaged`, `in_progress`, `waiting_parts`, `resolved`, `closed`, dan `cancelled`. Semua contoh menggunakan identitas `[DEMO-ORG]` dan `source_key` tersendiri untuk idempotensi. Workflow yang dikonfigurasi seeder utama tetap DRAFT, sehingga tiket menggunakan fallback kewenangan fasilitas existing; **ini belum memverifikasi approval Work Order bertingkat yang dipublikasikan**.
+Selain tujuh tiket skenario manual, pengembalian rusak menghasilkan tiket otomatis melalui service peminjaman. Terdapat tujuh tiket laporan kerusakan manual melalui `TicketService` dan `TicketMaintenanceService`: `open`, `triaged`, `in_progress`, `waiting_parts`, `resolved`, `closed`, dan `cancelled`. Semua contoh menggunakan identitas `[DEMO-ORG]` dan `source_key` tersendiri untuk idempotensi. Workflow yang dikonfigurasi seeder utama tetap DRAFT, sehingga tiket menggunakan fallback kewenangan fasilitas existing; **ini belum memverifikasi approval Work Order bertingkat yang dipublikasikan**.
 
-**Batas cakupan:** bukan matriks lengkap seluruh pengecualian. Belum ada dataset khusus stok habis/overbooking, kerusakan saat pengembalian, pergantian pengemudi di tengah perjalanan, pembayaran/tarif, serta approval Work Order versi published dengan seluruh riwayat keputusan. Pengujian atas skenario negatif dilakukan dengan automated test terpisah dan tidak boleh dibuat sebagai keadaan database yang melanggar invariant.
+**Tambahan skenario:** satu ruangan masih dipakai melewati tenggat, satu ruangan telah dikembalikan dengan checklist rusak (otomatis diblokir dan dibuatkan tiket); keduanya memakai jam simulasi historis hanya selama pembuatan transaksi. Stok bulk kursi memiliki dua mutasi (20 + 5 - 2 = 23), dan aula universitas memiliki jadwal rutin Senin/Rabu/Jumat pukul 07–08. Tidak ada perubahan stok atau jadwal aset asli.
+
+**Batas cakupan:** konflik stok/overbooking, pergantian pengemudi, koreksi administratif legacy tanpa bukti, dan penolakan otorisasi tetap diuji melalui automated test, bukan dengan menyisipkan keadaan database yang melanggar invariant. Tidak ada pembayaran sungguhan atau tarif baru.
 
 Seeder pendamping hanya dapat dijalankan di local/testing terisolasi (`SEED_DEMO_USERS=true`). Transaksi terkirim memicu hold dan notifikasi aplikasi sebagaimana proses normal. Menjalankannya di production tidak diizinkan karena risiko transaksi demo dan akun berkredensial publik; untuk UAT dengan konfigurasi production, gunakan salinan database terisolasi tanpa data pengguna asli.
+
+## Skenario Maintenance V4 (opsional, database lokal saja)
+
+Setelah tiga perintah seeding di atas, jalankan:
+
+```bash
+php artisan db:seed --class=InvManAdvancedScenarioSeeder
+php artisan test --filter=InvManAdvancedScenarioSeederTest
+```
+
+Seeder ini mensyaratkan PHP GD untuk membuat lampiran simulasi PNG. Tidak diikutsertakan pada DatabaseSeeder maupun seeder Full Demo yang dapat diotorisasi untuk production. Tetap membutuhkan local/testing terisolasi, semua modul terkait aktif, dan SEED_DEMO_USERS=true.
+
+- Publikasikan **hanya** workflow SD demo versi 2 dengan pengadaan, kas, QC hasil, dan backlog RKA V4; lima draft lama dan snapshot tiket lama dipertahankan. Jika workflow SD sudah diubah operator, seeder menolak menimpanya.
+- Akun tambahan **qc.fas** (password demo: password) adalah pemeriksa penerimaan material terpisah dari penerima barang, dengan penugasan jabatan Staf Fasilitas scoped SD, tanpa role fasilitas global.
+- Sembilan tiket baru memakai ruang demo yang terpisah: vendor menunggu supervisor, hybrid menunggu manager, stok tersedia sedang dikerjakan, pembelian menunggu manajer, uang muka menunggu penerimaan teknisi, hasil menunggu QC staf, pembelian dengan kas lunas dan pengerjaan ulang QC, penggantian aset dengan usulan RKA terbuka, dan hasil sementara dengan backlog RKA serta safety hold tetap aktif.
+- Semua transisi melalui service aplikasi dan menyimpan histori asli dari skenario simulasi. Lampiran nota/hasil bertanda jelas DEMO - BUKAN BUKTI OPERASIONAL, tersimpan melalui mekanisme private existing.
+- Pemanggilan ulang tidak mengulang keputusan, mengubah password, membuat lampiran duplikat, atau mereset tiket yang sudah dikerjakan pengguna.
+
+Untuk UAT: login sarpras.sd untuk laporan/konfirmasi hasil; staf.fas untuk rencana dan pengadaan/QC; spv.fas dan man.fas untuk inbox persetujuan; teknisi untuk pekerjaan dan kas; qc.fas untuk pemeriksaan barang terpisah. Gunakan admin untuk melihat konfigurasi dan laporan. Skenario vendor/hybrid tersedia pada tahap persetujuan, bukan histori vendor selesai. Tidak menyisipkan koreksi transaksi palsu untuk melewati larangan membuka kembali pengembalian fisik.
 
 ## Eksplorasi yang disarankan
 
 1. **Isolasi unit**: login Sarpras TK dan pastikan tidak bisa melihat/mengubah pengajuan SD, SMP, SMA, dan Universitas; coba URL langsung dan payload Livewire yang dimodifikasi.
 2. **Kelompok pengelola**: login pengelola IT, periksa hanya kebutuhan/jenis barang IT yang dapat dikelola; pengelola perpustakaan hanya buku; kebutuhan lain dalam kegiatan campuran tidak boleh bisa diputuskan olehnya.
 3. **Stok dan jadwal**: ajukan 2 unit laptop pada jam yang sama, lalu pengajuan kedua; pastikan tidak ada overbooking. Uji peminjaman multi-unit, partial return, pengembalian terlambat dan checklist dua pihak.
-4. **Workflow Kerusakan**: tinjau alur TK dua checkpoint vs universitas yang mensyaratkan estimasi. Sebelum UAT, administrator yang sah perlu mempublikasikan workflow secara sadar; jangan otomatis mengubah draft.
+4. **Workflow Kerusakan**: tinjau alur TK dua checkpoint vs universitas yang mensyaratkan estimasi. Untuk UAT advanced, jalankan seeder V4 eksplisit di atas; workflow draft lainnya tetap harus dipublikasikan secara sadar oleh administrator.
 5. **Hierarki**: cabut penugasan, nonaktifkan akun, ganti supervisor, coba self-approval dan approval out-of-order; sistem harus memblokir. Periksa distribusi pekerjaan dari Staf ke Teknisi, kemampuan teknisi menerima/menyelesaikan tugas, dan visibilitas tiket tim.
 6. **Global vs scoped**: audit khusus apakah akun staf, supervisor dan manager fasilitas perlu menu/aksi berbeda. Seeder sengaja tidak menyamarkan akses global existing.
 7. **Audit trail**: inspeksi histori approval, serah-terima, perubahan status, alasan override, sumber notifikasi, dan akses ke dokumen.
@@ -71,7 +92,7 @@ Seeder pendamping hanya dapat dijalankan di local/testing terisolasi (`SEED_DEMO
 
 `InvManRoleMatrixDemoSeederTest` dan `InvManBusinessScenarioSeederTest` memeriksa guard opt-in/production, jumlah 5 unit/13 pengguna/inventaris/draf, hubungan atasan langsung dan keanggotaan tim teknisi, scoped membership IT vs Perpustakaan, idempotensi, akun existing tidak diubah, serta penolakan collision. Ini belum menggantikan integrasi penuh CI MySQL dan browser UAT.
 
-**Status:** branch implementasi tersedia sebagai PR review; tidak langsung merge ke main dan belum dinyatakan siap produksi.
+Demo ini ditujukan untuk UAT lokal, bukan data awal production.
 
 ## Catatan teknisi
 

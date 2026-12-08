@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Enums\ReservationStatus;
 use App\Models\G001M001Unit;
+use App\Models\G002M002ItemType;
 use App\Models\G002M003ItemManagement;
 use App\Models\G002M007Item;
 use App\Models\G003M004Building;
@@ -12,14 +13,18 @@ use App\Models\G003M006Room;
 use App\Models\G004M008Activity;
 use App\Models\G008M017Vehicle;
 use App\Models\G008M018Driver;
+use App\Models\RecurringAssetSchedule;
 use App\Models\Ticket;
 use App\Models\TicketCategory;
 use App\Models\User;
-use App\Services\LoanRequestService;
+use App\Models\VehicleAssistant;
+use App\Services\AssetBulkStockService;
 use App\Services\LoanCheckoutService;
+use App\Services\LoanRequestService;
 use App\Services\TicketMaintenanceService;
 use App\Services\TicketService;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -152,6 +157,23 @@ class InvManBusinessScenarioSeeder extends Seeder
             [['type' => 'vehicle', 'vehicle_id' => $data['sd']['vehicle']->id]], 55);
         $this->decide($vehicleActivity, 'vehicle', $manager, ReservationStatus::Approved);
 
+        // Bus approval exercises the required assistant assignment, not only the draft.
+        DB::transaction(function () use ($data, $manager, $driver): void {
+            $assistant = VehicleAssistant::query()->firstOrCreate(
+                ['name' => self::PREFIX.' Kenek Bus'],
+                ['is_active' => true, 'notes' => 'Personel fiktif untuk simulasi kendaraan.'],
+            );
+            $bus = $this->scenarioLoan($data['universitas']['borrower'], 'Universitas Bus dengan Kenek',
+                [['type' => 'vehicle', 'vehicle_id' => $data['universitas']['vehicle']->id]], 56);
+            $reservation = $bus->vehicle_reservation()->firstOrFail();
+            if ($reservation->status === ReservationStatus::Submitted->value) {
+                $this->asActor($manager, fn () => app(LoanRequestService::class)->processReservation(
+                    'vehicle', $reservation->id, ReservationStatus::Approved,
+                    assignment: ['driver_id' => $driver->id, 'assistant_id' => $assistant->id],
+                ));
+            }
+        });
+
         // Real two-party checkout and return; never directly force status values.
         $checkedOut = $this->scenarioLoan($data['tk']['borrower'], 'TK Ruangan Sedang Dipakai',
             [['type' => 'room', 'room_id' => $data['tk']['hall']->id]], 60);
@@ -197,8 +219,88 @@ class InvManBusinessScenarioSeeder extends Seeder
         $this->scenarioTicket('sma-resolved', $data['sma']['borrower'], $category,
             'Perbaikan lampu pintu aula menunggu verifikasi', $data['sma']['archive'], 'resolved', $manager, $technician);
 
-        $this->command?->info('Skenario tambahan: 5 kendaraan, 10 ruangan, 10 draf, 9 pengajuan termasuk serah-terima dan pengembalian dua pihak, 7 tiket Work Order.');
+        $this->historicalLoans($data['tk'], $management, $manager);
+        $this->inventoryAndSchedule($data, $management);
+
+        $this->command?->info('Skenario tambahan: peminjaman dua pihak, keterlambatan, pengembalian rusak, tiket, stok bulk dan jadwal rutin.');
         $this->command?->warn('Seluruh transaksi dan notifikasi mengikuti service existing. Jalankan hanya pada database uji terisolasi.');
+    }
+
+    /** Simulate a past custody cycle, never rewrite status or timestamps after the fact. */
+    private function historicalLoans(array $data, G002M003ItemManagement $management, User $manager): void
+    {
+        $borrower = $data['borrower'];
+        foreach (['Terlambat Dikembalikan' => false, 'Kembali dengan Kerusakan' => true] as $label => $damaged) {
+            $name = 'TK '.$label;
+            if (G004M008Activity::query()->where('user_id', $borrower->id)->where('name', self::PREFIX.' '.$name)->exists()) {
+                continue;
+            }
+            DB::transaction(function () use ($data, $management, $manager, $borrower, $name, $label, $damaged): void {
+                $room = G003M006Room::query()->firstOrCreate([
+                    'g003_m005_floor_id' => $data['hall']->g003_m005_floor_id,
+                    'name' => self::PREFIX.' Ruang '.$label,
+                ], [
+                    'g001_m001_unit_id' => $data['unit']->id,
+                    'g002_m003_item_management_id' => $management->id,
+                    'capacity' => 15, 'is_borrowable' => true, 'status' => 'tersedia',
+                ]);
+                if ((int) $room->g001_m001_unit_id !== (int) $data['unit']->id
+                    || (int) $room->g002_m003_item_management_id !== (int) $management->id) {
+                    throw new RuntimeException('Ruang simulasi historis bertabrakan.');
+                }
+
+                // Carbon restores the original clock even if a service rejects the operation.
+                Carbon::withTestNow(now()->subDays($damaged ? 5 : 10)->startOfDay()->addHours(8), function () use ($borrower, $room, $manager, $name, $damaged): void {
+                    $activity = $this->scenarioLoan($borrower, $name, [['type' => 'room', 'room_id' => $room->id]], 1);
+                    $reservation = $activity->room_reservation()->firstOrFail();
+                    $this->asActor($manager, fn () => app(LoanRequestService::class)->processReservation('room', $reservation->id, ReservationStatus::Approved));
+                    Carbon::withTestNow($reservation->start_time->copy(), function () use ($activity, $manager, $borrower, $damaged): void {
+                        $this->checkoutRoom($activity, $manager, $borrower);
+                        if ($damaged) {
+                            $reservation = $activity->room_reservation()->firstOrFail();
+                            $this->asActor($borrower, fn () => app(LoanRequestService::class)->requestReservationReturn('room', $reservation->id, [
+                                'is_ok' => false, 'notes' => 'Simulasi: pegangan pintu patah saat pengembalian.',
+                            ]));
+                            $this->asActor($manager, fn () => app(LoanRequestService::class)->confirmReturn('room', $reservation->id));
+                        }
+                    });
+                });
+            });
+        }
+    }
+
+    private function inventoryAndSchedule(array $data, G002M003ItemManagement $management): void
+    {
+        DB::transaction(function () use ($data, $management): void {
+            $type = G002M002ItemType::query()->where('name', self::PREFIX.' Peralatan Fasilitas')->firstOrFail();
+            $item = G002M007Item::query()->firstOrCreate(['code' => 'INVMAN-ORG-TK-BULK-MOVEMENT'], [
+                'name' => self::PREFIX.' Stok kursi latihan',
+                'g001_m001_unit_id' => $data['tk']['unit']->id,
+                'g002_m003_item_management_id' => $management->id,
+                'g002_m002_item_type_id' => $type->id,
+                'tracking_mode' => 'bulk', 'quantity' => 20, 'is_borrowable' => true,
+            ]);
+            if ((int) $item->g001_m001_unit_id !== (int) $data['tk']['unit']->id
+                || (int) $item->g002_m003_item_management_id !== (int) $management->id
+                || $item->name !== self::PREFIX.' Stok kursi latihan' || ! $item->isBulk()) {
+                throw new RuntimeException('Kode stok demo bertabrakan.');
+            }
+            if ($item->wasRecentlyCreated) {
+                $service = app(AssetBulkStockService::class);
+                $admin = $this->demoUser('admin');
+                $service->adjust($item, 5, 'DEMO: penerimaan tambahan kursi', $admin);
+                $service->adjust($item, -2, 'DEMO: dua kursi dikeluarkan dari stok', $admin);
+            }
+
+            RecurringAssetSchedule::query()->firstOrCreate([
+                'asset_type' => G003M006Room::class,
+                'asset_id' => $data['universitas']['hall']->id,
+                'name' => self::PREFIX.' Jadwal rutin apel dan persiapan aula',
+            ], [
+                'weekdays' => [1, 3, 5], 'start_time' => '07:00:00', 'end_time' => '08:00:00',
+                'valid_from' => now()->toDateString(), 'is_active' => true,
+            ]);
+        });
     }
 
     private function demoUser(string $username): User
@@ -209,6 +311,7 @@ class InvManBusinessScenarioSeeder extends Seeder
         if (! $user || ! $user->is_enabled) {
             throw new RuntimeException("Akun {$username} belum tersedia sebagai pengguna demo aktif.");
         }
+
         return $user;
     }
 
@@ -235,6 +338,7 @@ class InvManBusinessScenarioSeeder extends Seeder
     private function requestData(string $name, array $needs, int $days): array
     {
         $start = now()->addDays($days)->startOfDay()->addHours(9);
+
         return [
             'name' => self::PREFIX.' '.$name,
             'description' => 'Skenario UAT yang hanya memakai aset dan unit demo.',
@@ -260,6 +364,7 @@ class InvManBusinessScenarioSeeder extends Seeder
         if ($existing) {
             return $existing;
         }
+
         return app(LoanRequestService::class)->submit($borrower, $this->requestData($name, $needs, $days));
     }
 
@@ -339,6 +444,7 @@ class InvManBusinessScenarioSeeder extends Seeder
         $service = app(TicketMaintenanceService::class);
         if ($target === 'cancelled') {
             $service->cancel($ticket, $manager, 'Tiket contoh dibatalkan karena laporan duplikat.');
+
             return;
         }
         $service->approve($ticket, $manager, $technician->id, 'normal', 'Ditugaskan kepada teknisi demo.');
@@ -351,6 +457,7 @@ class InvManBusinessScenarioSeeder extends Seeder
         }
         if ($target === 'waiting_parts') {
             $service->waiting($ticket, $technician, true, 'Menunggu komponen pengganti untuk pekerjaan.');
+
             return;
         }
         $service->finish($ticket, $technician,
