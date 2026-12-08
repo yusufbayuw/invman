@@ -42,6 +42,22 @@ async function open(url, status = 200) {
     }
 }
 
+// Check rendered dimensions rather than just CSS classes; works for square and wide logos.
+async function assertBrandLogo(selector, maxWidth, maxHeight) {
+    const logo = page.locator(selector + ':visible');
+    await logo.first().waitFor({ state: 'visible' });
+    assert.equal(await logo.count(), 1, 'Expected one visible brand logo');
+    await logo.evaluate(img => img.decode());
+    const size = await logo.evaluate(img => {
+        const rect = img.getBoundingClientRect();
+        return { width: rect.width, height: rect.height, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight };
+    });
+    assert.ok(size.width > 0 && size.height > 0 && size.width <= maxWidth + 1 && size.height <= maxHeight + 1,
+        'Logo exceeds bounds: ' + JSON.stringify(size));
+    assert.ok(Math.abs(size.width / size.height - size.naturalWidth / size.naturalHeight) < 0.04,
+        'Distorted logo: ' + JSON.stringify(size));
+}
+
 async function login(user, mobile = false) {
     await paceLogin();
     const context = await browser.newContext(mobile
@@ -54,7 +70,10 @@ async function login(user, mobile = false) {
         const url = new URL(response.url());
         if (url.origin === base && response.status() >= 500) errors.push(url.pathname + ' HTTP ' + response.status());
     });
+    await open('/');
+    await assertBrandLogo('img.invman-brand-logo-navigation', 144, 40);
     await open('/admin/login');
+    await assertBrandLogo('img.invman-brand-logo-auth', 208, 88);
     await page.locator('input[id="data.email"]').fill(user);
     await page.locator('input[type=password]').fill(password);
     await page.waitForFunction(() => !!document.querySelector('input[name="cf-turnstile-response"]')?.value, {}, { timeout: 30000 });
@@ -62,6 +81,7 @@ async function login(user, mobile = false) {
     await page.waitForURL(base + '/admin', { waitUntil: 'domcontentloaded', timeout: 45000 });
     await open('/admin');
     await page.getByRole('heading', { level: 1 }).first().waitFor();
+    if (!mobile) await assertBrandLogo('img.invman-brand-logo-navigation', 144, 40);
     return context;
 }
 

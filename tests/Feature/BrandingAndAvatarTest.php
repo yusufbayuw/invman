@@ -5,19 +5,53 @@ namespace Tests\Feature;
 use App\Filament\Pages\CustomChatifyPage;
 use App\Models\User;
 use Chatify\Facades\ChatifyMessenger;
+use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 class BrandingAndAvatarTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_login_logo_is_centered(): void
+    public function test_auth_logo_uses_intrinsic_dimensions_and_responsive_bounds(): void
     {
         $this->get('/admin/login')
             ->assertOk()
-            ->assertSee('class="mx-auto block w-52"', false);
+            ->assertSee('invman-brand-logo-auth', false)
+            ->assertSee('width: auto; height: auto; object-fit: contain', false)
+            ->assertSee('max-width: min(100%, 13rem); max-height: 5.5rem', false)
+            ->assertDontSee('height: 10rem', false);
+    }
+
+    public function test_public_home_uses_proportional_branding_for_desktop_and_mobile(): void
+    {
+        config()->set('app.logo', 'images/app/bg-main.png');
+
+        $this->get('/')
+            ->assertOk()
+            ->assertSee('invman-brand-logo-navigation', false)
+            ->assertSee('max-width: 9rem; max-height: 2.5rem', false)
+            ->assertSee('images/app/bg-main.png', false)
+            ->assertSee('class="flex lg:hidden"', false)
+            ->assertSee('images/app/fav.png', false)
+            ->assertDontSee('invman-brand-logo-auth', false);
+    }
+
+    public function test_admin_sidebar_uses_same_navigation_logo(): void
+    {
+        config()->set('app.logo', 'images/app/bg-main.png');
+        $this->seed(RoleSeeder::class);
+        $user = User::factory()->create();
+        $user->assignRole(config('role.admin'));
+
+        $this->actingAs($user)->get('/admin')
+            ->assertOk()
+            ->assertSee('invman-brand-logo-navigation', false)
+            ->assertSee('max-width: 9rem; max-height: 2.5rem', false)
+            ->assertSee('images/app/bg-main.png', false)
+            ->assertDontSee('invman-brand-logo-auth', false);
     }
 
     public function test_chatify_uses_application_name_and_logo(): void
@@ -31,7 +65,7 @@ class BrandingAndAvatarTest extends TestCase
             'guard_name' => 'web',
         ]));
 
-        \Spatie\Permission\Models\Role::query()->firstOrCreate(['name' => config('role.sarpras'), 'guard_name' => 'web']);
+        Role::query()->firstOrCreate(['name' => config('role.sarpras'), 'guard_name' => 'web']);
         $user->assignRole(config('role.sarpras'));
 
         $this->actingAs($user)
@@ -42,6 +76,8 @@ class BrandingAndAvatarTest extends TestCase
             ->assertSee('id="message-form"', false)
             ->assertSee('PESAN '.strtoupper(config('app.name')))
             ->assertSee('Semua Pesan')
+            ->assertSee('max-width: 72px;', false)
+            ->assertSee('max-height: 30px;', false)
             ->assertSee(asset(config('app.logo')), false)
             ->assertDontSee('Chatify Messenger');
     }
@@ -85,12 +121,13 @@ class BrandingAndAvatarTest extends TestCase
         $this->assertSame(asset('images/app/fav.png'), $user->getFilamentAvatarUrl());
     }
 
-    public function test_chatify_uses_application_logo_for_default_avatar(): void
+    public function test_chatify_uses_square_icon_for_default_avatar(): void
     {
+        config()->set('app.logo', 'images/app/bg-main.png');
         $user = User::factory()->create(['avatar' => 'avatar.png']);
 
         $this->assertSame(
-            asset(config('app.logo')),
+            asset('images/app/fav.png'),
             ChatifyMessenger::getUserWithAvatar($user)->avatar,
         );
     }

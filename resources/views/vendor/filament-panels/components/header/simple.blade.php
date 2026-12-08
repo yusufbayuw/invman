@@ -6,7 +6,9 @@
 
 <header class="fi-simple-header flex flex-col items-center">
     @if ($logo)
-        <x-filament-panels::logo class="mb-4" style="height: 10rem" />
+        <div class="mb-4 flex w-full justify-center">
+            @include('filament.components.logo', ['variant' => 'auth'])
+        </div>
     @endif
 
     @if (filled($heading))

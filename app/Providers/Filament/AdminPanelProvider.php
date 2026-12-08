@@ -53,10 +53,10 @@ class AdminPanelProvider extends PanelProvider
             ->id('admin')
             ->darkMode(false)
             ->brandLogo(fn () => view('filament.components.logo'))
-            ->brandLogoHeight('4rem')
+            ->brandLogoHeight('2.5rem')
             ->path('admin')
             ->viteTheme('resources/css/filament/admin/theme.css')
-            ->favicon(asset(config('app.logo')))
+            ->favicon(asset('images/app/fav.png'))
             ->renderHook(PanelsRenderHook::HEAD_END, fn () => view('pwa.meta'))
             // Filament Shield owns the role form. Add guidance through a panel hook,
             // without overriding the vendor resource or changing its permissions.
