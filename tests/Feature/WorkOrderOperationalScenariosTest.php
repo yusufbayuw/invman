@@ -98,6 +98,12 @@ class WorkOrderOperationalScenariosTest extends TestCase
         $this->assertDatabaseHas('ticket_events', [
             'ticket_id' => $d['ticket']->id, 'action' => 'work_order_closed_without_repair',
         ]);
+        $html = view('pdf.tickets.maintenance', ['ticket' => $d['ticket']->fresh()])->render();
+        $this->assertStringContainsString('DITUTUP TANPA PERBAIKAN', $html);
+        $this->assertStringContainsString('Keputusan penanganan', $html);
+        $this->assertStringContainsString('Pengesahan akhir', $html);
+        $this->assertStringNotContainsString('IV. TINDAKAN PERBAIKAN', $html);
+        $this->assertStringNotContainsString('Hasil dicatat oleh:', $html);
     }
 
     private function workflowContext(): array

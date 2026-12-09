@@ -249,7 +249,8 @@ class TicketResource extends Resource
     {
         return $ticket->maintenance !== null && ($ticket->status !== 'open'
             || $ticket->workOrderIntake !== null || $ticket->maintenance->approved_at !== null
-            || $ticket->maintenance->work_finished_at !== null || $ticket->handlingPlan !== null);
+            || $ticket->maintenance->work_finished_at !== null || $ticket->handlingPlan !== null
+            || $ticket->workOrderEstimates()->exists() || $ticket->workOrderApprovalHistory()->whereNotNull('decided_at')->exists());
     }
 
     private static function maySeeTechnicalDetails(Ticket $ticket): bool

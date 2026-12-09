@@ -266,7 +266,11 @@ class TicketMaintenanceV3Test extends TestCase
             ->assertDontSee('Jabatan penanggung jawab belum ditetapkan')
             ->assertDontSee('Audit teknis')
             ->assertDontSee('Kebutuhan Material')
-            ->assertActionHidden('maintenancePdf');
+            ->assertActionVisible('maintenancePdf')
+            ->assertSee('Lihat Bukti Laporan')
+            ->mountAction('maintenancePdf')
+            ->assertSee('Unduh PDF')
+            ->assertSee('Pratinjau Bukti Laporan');
 
         app(TicketMaintenanceService::class)->approve($d['ticket'], $d['facility'], $d['technician']->id);
         Livewire::actingAs($d['reporter'])
@@ -326,6 +330,56 @@ class TicketMaintenanceV3Test extends TestCase
             ->assertDontSee('Audit teknis');
     }
 
+    public function test_printed_document_contains_only_recorded_stages_and_real_signoffs(): void
+    {
+        $d = $this->context();
+        $ticket = $d['ticket'];
+        $maintenance = app(TicketMaintenanceService::class);
+        $render = fn () => view('pdf.tickets.maintenance', ['ticket' => $ticket->fresh()])->render();
+
+        $html = $render();
+        $this->assertStringContainsString('BUKTI LAPORAN KERUSAKAN', $html);
+        $this->assertStringContainsString('MENUNGGU PENANGANAN', $html);
+        $this->assertStringNotContainsString('III. VALIDASI', $html);
+        $this->assertStringNotContainsString('IV. TINDAKAN PERBAIKAN', $html);
+        $this->assertStringNotContainsString('V. SERAH TERIMA', $html);
+
+        $maintenance->approve($ticket, $d['facility'], $d['technician']->id);
+        $html = $render();
+        $this->assertStringContainsString('III. VALIDASI', $html);
+        $this->assertStringContainsString(e($d['technician']->name), $html);
+        $this->assertStringNotContainsString('IV. TINDAKAN PERBAIKAN', $html);
+
+        $maintenance->accept($ticket, $d['technician']);
+        $html = $render();
+        $this->assertStringContainsString('IV. TINDAKAN PERBAIKAN', $html);
+        $this->assertStringNotContainsString('V. SERAH TERIMA', $html);
+        $this->assertStringNotContainsString('Analisis masalah', $html);
+
+        $maintenance->finish($ticket, $d['technician'], 'Pipa bocor pada sambungan.', 'Perbaikan pipa dan pengujian.', [['name' => 'Pipa', 'unit' => 'meter', 'quantity' => 1]], 'complete');
+        $html = $render();
+        $this->assertStringContainsString('Menunggu verifikasi sesuai alur tiket', $html);
+        $this->assertStringContainsString('Material / sparepart terpakai', $html);
+        $this->assertStringContainsString('Hasil dicatat oleh: <strong>'.e($d['technician']->name).'</strong>', $html);
+        $this->assertStringNotContainsString('DOKUMEN PENYELESAIAN', $html);
+
+        $maintenance->verify($ticket, $d['reporter'], false, 'Masih ada kebocoran.');
+        $html = $render();
+        $this->assertStringContainsString('Hasil dikembalikan untuk perbaikan', $html);
+        $this->assertStringNotContainsString('V. SERAH TERIMA', $html);
+
+        $maintenance->finish($ticket, $d['technician'], 'Seal pipa rusak.', 'Segel ulang dengan benar.', [], 'temporary');
+        $maintenance->verify($ticket, $d['reporter'], true);
+        $maintenance->close($ticket, $d['facility'], false, 'Perlu penggantian pipa.');
+        $html = $render();
+        $this->assertStringContainsString('DOKUMEN PENYELESAIAN', $html);
+        $this->assertStringContainsString('TANPA PERNYATAAN LAYAK PAKAI', $html);
+        $this->assertStringContainsString('Pengesahan akhir', $html);
+        $this->assertStringContainsString('Perlu penggantian pipa.', $html);
+        $this->assertStringNotContainsString('Belum disahkan', $html);
+        $this->assertNull($ticket->fresh()->maintenance->asset_released_at);
+    }
+
     public function test_maintenance_pdf_hides_disabled_linked_assets_without_erasing_history(): void
     {
         $d = $this->context();
@@ -333,7 +387,7 @@ class TicketMaintenanceV3Test extends TestCase
         $admin->assignRole(config('role.admin'));
         $modules = app(\App\Services\ModuleManager::class);
         $ticket = $d['ticket'];
-        $assetLabel = $d['room']->name.' (room #'.$d['room']->id.')';
+        $assetLabel = $d['room']->name.' (Ruangan #'.$d['room']->id.')';
         $render = fn () => view('pdf.tickets.maintenance', [
             'ticket' => $ticket->fresh()->load('assets'),
         ])->render();
@@ -341,7 +395,7 @@ class TicketMaintenanceV3Test extends TestCase
         $this->assertStringContainsString($assetLabel, $render());
         $modules->save($admin, ['rooms' => false]);
         $this->assertStringNotContainsString($assetLabel, $render());
-        $this->assertStringContainsString('Tidak ada inventaris yang ditampilkan', $render());
+        $this->assertStringNotContainsString('Inventaris terkait', $render());
         $this->assertSame(1, $ticket->assets()->count());
         $this->assertTrue(app(TicketAssetSafetyService::class)->isBlocked('room', $d['room']->id));
         $this->actingAs($d['reporter'])->get(route('tickets.maintenance.pdf', ['ticket' => $ticket->id]))

@@ -897,14 +897,15 @@ class ViewTicket extends ViewRecord
                 ->action(fn (array $data) => app(TicketMaintenanceService::class)
                     ->cancel($this->getRecord(), auth()->user(), $data['notes'])),
             Actions\Action::make('maintenancePdf')
-                ->label('Lihat Form Perawatan')->icon('heroicon-o-eye')
-                ->visible(fn (): bool => TicketResource::hasMaintenanceActivity($this->getRecord()))
-                ->modalHeading('Pratinjau Form Perawatan')
+                ->label(fn (): string => TicketResource::hasMaintenanceActivity($this->getRecord()) ? 'Lihat Form Perawatan' : 'Lihat Bukti Laporan')
+                ->icon('heroicon-o-document-text')->color('gray')
+                ->visible(fn (): bool => $this->getRecord()->maintenance !== null)
+                ->modalHeading(fn (): string => TicketResource::hasMaintenanceActivity($this->getRecord()) ? 'Pratinjau Form Perawatan' : 'Pratinjau Bukti Laporan')
                 ->modalWidth('7xl')
                 ->modalSubmitAction(false)
                 ->modalCancelActionLabel('Tutup')
                 ->modalContent(fn () => view('filament.components.pdf-preview-modal', [
-                    'title' => 'Form Perawatan '.$this->getRecord()->number,
+                    'title' => (TicketResource::hasMaintenanceActivity($this->getRecord()) ? 'Form Perawatan ' : 'Bukti Laporan ').$this->getRecord()->number,
                     'previewUrl' => route('tickets.maintenance.pdf', [
                         'ticket' => $this->getRecord()->id, 'preview' => 1,
                     ]),
