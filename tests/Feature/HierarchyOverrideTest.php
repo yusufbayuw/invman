@@ -133,6 +133,16 @@ class HierarchyOverrideTest extends TestCase
         $this->assertStringContainsString(e($d['technician']->name), $html);
         $this->assertSame($d['technician']->id, $ticket->assigned_to);
         $this->assertSame(2, $ticket->operationalOverrides()->count());
+
+        // After normal rework, the newest result belongs to the actual technician,
+        // not the earlier override actor. The earlier override remains in audit.
+        $service->verify($ticket, $d['reporter'], false, 'Hasil perlu diperbaiki.');
+        $service->finish($ticket, $d['technician'], 'Diagnosis terbaru oleh teknisi.',
+            'Hasil baru dicatat teknisi.', [], 'complete');
+        $html = view('pdf.tickets.maintenance', ['ticket' => $ticket->fresh()])->render();
+        $this->assertStringContainsString('Hasil dicatat oleh: <strong>'.e($d['technician']->name).'</strong>', $html);
+        $this->assertStringContainsString('Teknisi belum dapat mengisi laporan.', $html);
+        $this->assertSame(2, $ticket->operationalOverrides()->count());
     }
 
     public function test_facility_can_complete_technician_and_reporter_work_with_real_actor_audit(): void

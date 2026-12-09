@@ -13,6 +13,10 @@ class TicketEvent extends Model
     protected $casts = ['created_at' => 'datetime'];
     protected static function booted(): void
     {
+        // Match Laravel's ticket timestamps instead of the database server's clock/time zone.
+        static::creating(function (self $event): void {
+            $event->created_at ??= $event->freshTimestamp();
+        });
         static::updating(fn (): never => throw ValidationException::withMessages(['audit' => 'Audit tiket tidak dapat diubah.']));
         static::deleting(fn (): never => throw ValidationException::withMessages(['audit' => 'Audit tiket tidak dapat dihapus.']));
     }

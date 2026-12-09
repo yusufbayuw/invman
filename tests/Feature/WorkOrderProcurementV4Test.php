@@ -362,6 +362,10 @@ class WorkOrderProcurementV4Test extends TestCase
         $this->denied(fn () => $execution->decide($ticket, $d['reporter'], $r1->id, 'reporter', true, 'QC staf belum dilakukan.'));
         $this->denied(fn () => $execution->decide($ticket, $d['team'], $r1->id, 'staff', true, 'PIC bukan pemeriksa.'));
         $execution->decide($ticket, $d['staff'], $r1->id, 'staff', false, 'Finishing belum rapi.');
+        $html = view('pdf.tickets.maintenance', ['ticket' => $ticket->fresh()])->render();
+        $this->assertStringContainsString('Hasil dikembalikan untuk perbaikan', $html);
+        $this->assertStringContainsString('Dikembalikan', $html);
+        $this->assertStringNotContainsString('DOKUMEN PENYELESAIAN', $html);
         $this->assertSame('in_progress', $ticket->fresh()->status);
         $this->assertNull($ticket->fresh()->maintenance->work_finished_at);
         $this->denied(fn () => $execution->progress($ticket, $d['team'], 0, 90, 'Versi lama tidak berlaku.', (string) Str::uuid()));
@@ -414,6 +418,16 @@ class WorkOrderProcurementV4Test extends TestCase
         $this->denied(fn () => $r1->fresh()->delete());
         $maintenance->close($ticket, $d['staff'], true, 'Seluruh pemeriksaan dan rekonsiliasi lengkap.');
         $this->assertSame('closed', $ticket->fresh()->status);
+        $html = view('pdf.tickets.maintenance', ['ticket' => $ticket->fresh()])->render();
+        $this->assertStringContainsString('DOKUMEN PENYELESAIAN', $html);
+        $this->assertStringContainsString('Pemeriksaan hasil v3', $html);
+        $this->assertStringContainsString('QC Staf Fasilitas', $html);
+        $this->assertStringContainsString('Diketahui Supervisor', $html);
+        $this->assertStringContainsString('Diketahui Manajer', $html);
+        $this->assertStringContainsString('Material / sparepart terpakai', $html);
+        $this->assertStringContainsString('Sambungan diperkuat dan diuji.', $html);
+        $this->assertStringNotContainsString('Pemeriksaan hasil v1', $html);
+        $this->assertStringNotContainsString('acknowledged</td>', $html);
     }
 
     public function test_execution_v4_temporary_result_keeps_safety_hold_and_rejects_tampered_evidence(): void

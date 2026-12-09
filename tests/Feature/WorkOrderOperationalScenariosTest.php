@@ -98,6 +98,12 @@ class WorkOrderOperationalScenariosTest extends TestCase
         $this->assertDatabaseHas('ticket_events', [
             'ticket_id' => $d['ticket']->id, 'action' => 'work_order_closed_without_repair',
         ]);
+        $html = view('pdf.tickets.maintenance', ['ticket' => $d['ticket']->fresh()])->render();
+        $this->assertStringContainsString('DITUTUP TANPA PERBAIKAN', $html);
+        $this->assertStringContainsString('Keputusan penanganan', $html);
+        $this->assertStringContainsString('Pengesahan akhir', $html);
+        $this->assertStringNotContainsString('IV. TINDAKAN PERBAIKAN', $html);
+        $this->assertStringNotContainsString('Hasil dicatat oleh:', $html);
     }
 
     private function workflowContext(): array
@@ -346,7 +352,18 @@ class WorkOrderOperationalScenariosTest extends TestCase
             ->assertHasNoTableActionErrors();
 
         $this->assertSame('1.000', $line->fresh()->stock_allocated_quantity);
-        $order = $service->requestPurchase($line, $d['technician'], 2, 'Sisa kebutuhan dua lembar.');
+        // On the same open page, a newly requested purchase must become accessible
+        // without requiring the user to reload the browser.
+        $page = Livewire::actingAs($d['technician'])->test(ViewTicket::class, ['record' => $d['ticket']->id])
+            ->assertSee('Kebutuhan Material')
+            ->assertDontSee('Pembelian dan Pemeriksaan Material');
+        Livewire::actingAs($d['technician'])->test(TicketWorkOrderMaterialsRelationManager::class, [
+            'ownerRecord' => $d['ticket']->fresh(), 'pageClass' => ViewTicket::class,
+        ])->callTableAction('request_purchase', $line, ['quantity' => 2, 'reason' => 'Sisa kebutuhan dua lembar.'])
+            ->assertHasNoTableActionErrors()
+            ->assertDispatched('ticket-material-changed');
+        $page->dispatch('ticket-material-changed')->assertSee('Pembelian dan Pemeriksaan Material');
+        $order = $d['ticket']->materialPurchaseOrders()->sole();
 
         Livewire::actingAs($d['manager'])->test(TicketWorkOrderMaterialOrdersRelationManager::class, [
             'ownerRecord' => $d['ticket']->fresh(), 'pageClass' => ViewTicket::class,

@@ -38,6 +38,83 @@ class ViewTicket extends ViewRecord
         return $record;
     }
 
+    public function getTitle(): string
+    {
+        return $this->getRecord()->title;
+    }
+
+    public function hasCombinedRelationManagerTabsWithContent(): bool
+    {
+        return true;
+    }
+
+    public function getContentTabLabel(): ?string
+    {
+        return 'Ringkasan';
+    }
+
+    public function getRelationManagers(): array
+    {
+        $ticket = $this->getRecord();
+        $managers = parent::getRelationManagers();
+        $visible = [];
+        $audit = [];
+        foreach ($managers as $key => $manager) {
+            $show = match ($manager) {
+                \App\Filament\Resources\RelationManagers\TicketVisibleAttachmentsRelationManager::class,
+                \App\Filament\Resources\RelationManagers\TicketVisibleCommentsRelationManager::class,
+                \App\Filament\Resources\RelationManagers\TicketAssetsRelationManager::class => false,
+                \App\Filament\Resources\RelationManagers\TicketWorkOrderMaterialsRelationManager::class => $ticket->workOrderMaterials()->exists()
+                    || app(WorkOrderMaterialsService::class)->mayManage($ticket, auth()->user())
+                    || app(WorkOrderMaterialsService::class)->mayManage($ticket, auth()->user(), true),
+                \App\Filament\Resources\RelationManagers\TicketWorkOrderMaterialOrdersRelationManager::class => $ticket->materialPurchaseOrders()->exists(),
+                \App\Filament\Resources\RelationManagers\TicketExecutionResultsRelationManager::class => $ticket->executionResults()->exists(),
+                \App\Filament\Resources\RelationManagers\TicketExecutionProgressRelationManager::class => $ticket->executionProgress()->exists(),
+                \App\Filament\Resources\RelationManagers\TicketOperationalOverridesRelationManager::class => $ticket->operationalOverrides()->exists(),
+                \App\Filament\Resources\RelationManagers\TicketWorkOrderEstimatesRelationManager::class => $ticket->workOrderEstimates()->exists(),
+                \App\Filament\Resources\RelationManagers\TicketWorkOrderRevisionsRelationManager::class => $ticket->workOrderRevisions()->exists(),
+                \App\Filament\Resources\RelationManagers\TicketWorkOrderApprovalHistoryRelationManager::class => $ticket->workOrderApprovalHistory()->where('status', '!=', 'pending')->exists()
+                    || $ticket->workOrderEstimates()->exists(),
+                \App\Filament\Resources\RelationManagers\TicketMaintenanceRelationManager::class => TicketResource::hasMaintenanceActivity($ticket),
+                default => true,
+            };
+            if (! $show) {
+                continue;
+            }
+            if (in_array($manager, [
+                \App\Filament\Resources\RelationManagers\TicketOperationalOverridesRelationManager::class,
+                \App\Filament\Resources\RelationManagers\TicketWorkOrderEstimatesRelationManager::class,
+                \App\Filament\Resources\RelationManagers\TicketWorkOrderRevisionsRelationManager::class,
+                \App\Filament\Resources\RelationManagers\TicketWorkOrderApprovalHistoryRelationManager::class,
+                \App\Filament\Resources\RelationManagers\TicketMaintenanceRelationManager::class,
+                \App\Filament\Resources\RelationManagers\TicketEventsRelationManager::class,
+            ], true)) {
+                $audit[] = $manager;
+            } else {
+                $visible[$key] = $manager;
+            }
+        }
+
+        if ($audit !== []) {
+            $visible['audit'] = \Filament\Resources\RelationManagers\RelationGroup::make('Audit teknis', $audit);
+        }
+
+        return $visible;
+    }
+
+    #[\Livewire\Attributes\On('ticket-material-changed')]
+    public function refreshMaterialTabs(): void
+    {
+        $this->getRecord()->refresh();
+    }
+
+    public function renderingHasRelationManagers(): void
+    {
+        if ($this->activeRelationManager !== null && ! array_key_exists($this->activeRelationManager, $this->getRelationManagers())) {
+            $this->activeRelationManager = null;
+        }
+    }
+
     public function getSubheading(): ?string
     {
         $ticket = $this->getRecord();
@@ -90,6 +167,14 @@ class ViewTicket extends ViewRecord
             }
         }
 
+        if ($ticket->status === 'open') {
+            if ($ticket->workOrderIntake !== null) {
+                return 'Laporan telah diterima dan sedang ditinjau. Tunggu penetapan tindakan berikutnya.';
+            }
+
+            return 'Laporan telah dikirim. Menunggu penanganan oleh pengelola.';
+        }
+
         return 'Pantau tahap dan riwayat penanganan. Tindakan berikutnya muncul sesuai kewenangan Anda.';
     }
 
@@ -112,8 +197,7 @@ class ViewTicket extends ViewRecord
                     Forms\Components\Textarea::make('body')->label('Komentar')->required()->minLength(2)->maxLength(10000),
                     TicketWorkForms::attachments('Foto/PDF (opsional)'),
                     Forms\Components\Toggle::make('internal')->label('Catatan khusus pengelola')
-                        ->visible(fn (): bool => $this->getRecord()->maintenance === null
-                    && app(TicketVisibility::class)->canManage(auth()->user(), $this->getRecord())),
+                        ->visible(fn (): bool => app(TicketVisibility::class)->canManage(auth()->user(), $this->getRecord())),
                 ])
                 ->action(function (array $data): void {
                     app(TicketService::class)->comment(
@@ -813,14 +897,15 @@ class ViewTicket extends ViewRecord
                 ->action(fn (array $data) => app(TicketMaintenanceService::class)
                     ->cancel($this->getRecord(), auth()->user(), $data['notes'])),
             Actions\Action::make('maintenancePdf')
-                ->label('Lihat Form Perawatan')->icon('heroicon-o-eye')
+                ->label(fn (): string => TicketResource::hasMaintenanceActivity($this->getRecord()) ? 'Lihat Form Perawatan' : 'Lihat Bukti Laporan')
+                ->icon('heroicon-o-document-text')->color('gray')
                 ->visible(fn (): bool => $this->getRecord()->maintenance !== null)
-                ->modalHeading('Pratinjau Form Perawatan')
+                ->modalHeading(fn (): string => TicketResource::hasMaintenanceActivity($this->getRecord()) ? 'Pratinjau Form Perawatan' : 'Pratinjau Bukti Laporan')
                 ->modalWidth('7xl')
                 ->modalSubmitAction(false)
                 ->modalCancelActionLabel('Tutup')
                 ->modalContent(fn () => view('filament.components.pdf-preview-modal', [
-                    'title' => 'Form Perawatan '.$this->getRecord()->number,
+                    'title' => (TicketResource::hasMaintenanceActivity($this->getRecord()) ? 'Form Perawatan ' : 'Bukti Laporan ').$this->getRecord()->number,
                     'previewUrl' => route('tickets.maintenance.pdf', [
                         'ticket' => $this->getRecord()->id, 'preview' => 1,
                     ]),
