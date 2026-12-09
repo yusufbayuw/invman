@@ -259,8 +259,23 @@ class TicketMaintenanceV3Test extends TestCase
 
         Livewire::actingAs($d['reporter'])
             ->test(ViewTicket::class, ['record' => $d['ticket']->id])
+            ->assertSee('Ringkasan laporan')
+            ->assertSee('Menunggu penanganan')
+            ->assertSee('Laporan dibuat')
+            ->assertDontSee('Penanganan dan Hasil Perbaikan')
+            ->assertDontSee('Jabatan penanggung jawab belum ditetapkan')
+            ->assertDontSee('Audit teknis')
+            ->assertDontSee('Kebutuhan Material')
+            ->assertActionHidden('maintenancePdf');
+
+        app(TicketMaintenanceService::class)->approve($d['ticket'], $d['facility'], $d['technician']->id);
+        Livewire::actingAs($d['reporter'])
+            ->test(ViewTicket::class, ['record' => $d['ticket']->id])
             ->assertSee('Penanganan dan Hasil Perbaikan')
-            ->assertDontSee('Perawatan / Perbaikan V3')
+            ->assertSee('Penugasan disetujui')
+            ->assertDontSee('Analisis masalah')
+            ->assertDontSee('Audit teknis')
+            ->assertActionVisible('maintenancePdf')
             ->mountAction('maintenancePdf')
             ->assertSee('Unduh PDF')
             ->assertSee('Pratinjau Form Perawatan');
@@ -273,6 +288,42 @@ class TicketMaintenanceV3Test extends TestCase
         $this->actingAs($admin)->get($url.'?preview=1')->assertNotFound();
         $modules->save($admin, ['tickets' => true]);
         $this->actingAs($d['reporter'])->get($url.'?preview=1')->assertOk();
+    }
+
+    public function test_ticket_details_follow_recorded_stage_and_keep_actions_available(): void
+    {
+        $d = $this->context();
+        $ticket = $d['ticket'];
+        $this->assertLessThan(5, abs($ticket->created_at->diffInSeconds($ticket->events()->where('action', 'created')->sole()->created_at)));
+        $maintenance = app(TicketMaintenanceService::class);
+        Livewire::actingAs($d['facility'])->test(ViewTicket::class, ['record' => $ticket->id])
+            ->assertSee('Audit teknis')
+            ->assertSee('Tenggat respons')
+            ->assertSee('Jabatan penanggung jawab belum ditetapkan')
+            ->assertDontSee('Penanganan dan Hasil Perbaikan')
+            ->assertActionVisible('approveMaintenance');
+
+        $maintenance->approve($ticket, $d['facility'], $d['technician']->id);
+        Livewire::actingAs($d['technician'])->test(ViewTicket::class, ['record' => $ticket->id])
+            ->assertActionVisible('acceptMaintenance')
+            ->assertDontSee('Analisis masalah');
+        $maintenance->accept($ticket, $d['technician']);
+        Livewire::actingAs($d['technician'])->test(ViewTicket::class, ['record' => $ticket->id])
+            ->assertSee('Pekerjaan dimulai')
+            ->assertActionVisible('finishMaintenance');
+        $maintenance->finish($ticket, $d['technician'], 'Pipa AC bocor.', 'Perbaikan sementara pada pipa.', [], 'temporary');
+        Livewire::actingAs($d['reporter'])->test(ViewTicket::class, ['record' => $ticket->id])
+            ->assertSee('Pipa AC bocor.')
+            ->assertSee('Perbaikan sementara pada pipa.')
+            ->assertActionVisible('verifyMaintenance')
+            ->assertDontSee('Pengesahan akhir');
+        $maintenance->verify($ticket, $d['reporter'], true);
+        $maintenance->close($ticket, $d['facility'], false, 'Menunggu penggantian pipa.');
+        Livewire::actingAs($d['reporter'])->test(ViewTicket::class, ['record' => $ticket->id])
+            ->assertSee('Tiket ditutup')
+            ->assertSee('Belum dinyatakan layak digunakan')
+            ->assertSee('Pengesahan akhir')
+            ->assertDontSee('Audit teknis');
     }
 
     public function test_maintenance_pdf_hides_disabled_linked_assets_without_erasing_history(): void

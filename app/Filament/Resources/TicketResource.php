@@ -197,6 +197,84 @@ class TicketResource extends Resource
         ]);
     }
 
+    public const STATUS_LABELS = [
+        'open' => 'Menunggu penanganan', 'triaged' => 'Menunggu petugas',
+        'in_progress' => 'Dalam penanganan', 'waiting_requester' => 'Menunggu pelapor',
+        'waiting_parts' => 'Menunggu material', 'resolved' => 'Menunggu penyelesaian / verifikasi',
+        'closed' => 'Ditutup', 'reopened' => 'Dibuka kembali', 'cancelled' => 'Dibatalkan',
+    ];
+
+    public const PRIORITY_LABELS = ['low' => 'Rendah', 'normal' => 'Normal', 'high' => 'Tinggi', 'critical' => 'Kritis'];
+
+    private const MILESTONES = [
+        'created' => 'Laporan dibuat', 'created_on_behalf' => 'Laporan dicatat atas nama pelapor',
+        'created_from_return' => 'Laporan dibuat dari pengembalian aset',
+        'work_order_intake_received' => 'Laporan diterima',
+        'work_order_assessment_recorded' => 'Penilaian awal dicatat',
+        'assigned' => 'Petugas ditugaskan', 'asset_linked' => 'Aset dikaitkan',
+        'maintenance_approved' => 'Penugasan disetujui',
+        'maintenance_approval_overridden' => 'Penugasan disetujui melalui tindakan mewakili',
+        'maintenance_delegated' => 'Tugas didelegasikan',
+        'maintenance_accepted' => 'Pekerjaan dimulai',
+        'maintenance_accept_overridden' => 'Tugas diterima melalui tindakan mewakili',
+        'maintenance_waiting' => 'Tahap pekerjaan berubah',
+        'maintenance_work_finished' => 'Hasil pekerjaan dicatat',
+        'maintenance_finish_overridden' => 'Hasil pekerjaan dicatat melalui tindakan mewakili',
+        'maintenance_verified' => 'Hasil diverifikasi',
+        'maintenance_verification_overridden' => 'Hasil diverifikasi melalui tindakan mewakili',
+        'maintenance_verification_rejected' => 'Hasil dikembalikan untuk perbaikan',
+        'maintenance_verification_rejected_override' => 'Hasil dikembalikan untuk perbaikan',
+        'maintenance_closed' => 'Tiket ditutup',
+        'maintenance_close_overridden' => 'Tiket ditutup melalui tindakan mewakili',
+        'maintenance_cancelled' => 'Laporan dibatalkan',
+        'status' => 'Status diperbarui',
+    ];
+
+    public static function statusLabel(?string $state): string
+    {
+        return self::STATUS_LABELS[$state] ?? ($state ?? '-');
+    }
+
+    private static function statusColor(?string $state): string
+    {
+        return match ($state) {
+            'closed' => 'success', 'cancelled' => 'gray',
+            'waiting_parts', 'waiting_requester', 'resolved' => 'warning',
+            default => 'info',
+        };
+    }
+
+    // Initialization creates a case and SLA even before anyone has handled the report.
+    public static function hasMaintenanceActivity(Ticket $ticket): bool
+    {
+        return $ticket->maintenance !== null && ($ticket->status !== 'open'
+            || $ticket->workOrderIntake !== null || $ticket->maintenance->approved_at !== null
+            || $ticket->maintenance->work_finished_at !== null || $ticket->handlingPlan !== null);
+    }
+
+    private static function maySeeTechnicalDetails(Ticket $ticket): bool
+    {
+        return app(TicketVisibility::class)->canManage(auth()->user(), $ticket);
+    }
+
+    private static function needsIntakeConfiguration(Ticket $ticket): bool
+    {
+        return $ticket->usesAdvancedWorkflow() && $ticket->status === 'open'
+            && ! $ticket->workOrderIntake && auth()->user()?->isFacility()
+            && ! app(WorkOrderWorkflowService::class)->configuredDispositionAuthority($ticket);
+    }
+
+    private static function attachmentLabel(\App\Models\TicketAttachment $attachment): string
+    {
+        $name = $attachment->original_name;
+        // Older uploads stored the generated storage name as the original name.
+        if (! $name || preg_match('/^[a-zA-Z0-9]{30,}\.[a-zA-Z0-9]+$/', $name)) {
+            return $attachment->mime_type === 'application/pdf' ? 'Dokumen PDF' : 'Foto lampiran';
+        }
+
+        return $name;
+    }
+
     public static function table(Table $table): Table
     {
         $table->headerActions(\App\Filament\Actions\ResourceDataActions::make(static::class));
@@ -206,8 +284,10 @@ class TicketResource extends Resource
             Tables\Columns\TextColumn::make('title')->label('Masalah')->searchable()->limit(55)->wrap(),
             Tables\Columns\TextColumn::make('category.name')->label('Kategori'),
             Tables\Columns\TextColumn::make('location')->label('Lokasi')->limit(40)->toggleable(),
-            Tables\Columns\TextColumn::make('status')->label('Status')->badge(),
+            Tables\Columns\TextColumn::make('status')->label('Status')->badge()
+                ->formatStateUsing(static::statusLabel(...))->color(static::statusColor(...)),
             Tables\Columns\TextColumn::make('priority')->label('Prioritas')->badge()
+                ->formatStateUsing(fn (string $state): string => self::PRIORITY_LABELS[$state] ?? $state)
                 ->color(fn (string $state): string => match ($state) {
                     'critical' => 'danger', 'high' => 'warning', default => 'gray',
                 }),
@@ -221,11 +301,7 @@ class TicketResource extends Resource
             Tables\Columns\TextColumn::make('created_at')->label('Dilaporkan')->dateTime('d M Y H:i')->sortable(),
         ])
         ->filters([
-            Tables\Filters\SelectFilter::make('status')->options([
-                'open'=>'Open', 'triaged'=>'Triaged', 'in_progress'=>'In Progress',
-                'waiting_requester'=>'Menunggu Pelapor', 'waiting_parts'=>'Menunggu Suku Cadang',
-                'resolved'=>'Resolved', 'closed'=>'Closed', 'reopened'=>'Reopened', 'cancelled'=>'Dibatalkan',
-            ]),
+            Tables\Filters\SelectFilter::make('status')->options(self::STATUS_LABELS),
             Tables\Filters\SelectFilter::make('ticket_category_id')->label('Kategori')
                 ->relationship('category','name'),
         ])
@@ -237,53 +313,79 @@ class TicketResource extends Resource
     public static function infolist(Infolist $infolist): Infolist
     {
         return $infolist->schema([
-            Infolists\Components\Section::make('Tiket')->schema([
-                Infolists\Components\TextEntry::make('number')->label('Nomor')->copyable(),
-                Infolists\Components\TextEntry::make('status')->label('Status')->badge(),
-                Infolists\Components\TextEntry::make('priority')->label('Prioritas')->badge(),
+            Infolists\Components\Section::make('Ringkasan laporan')->schema([
+                Infolists\Components\TextEntry::make('status')->label('Status penanganan')->badge()
+                    ->formatStateUsing(static::statusLabel(...))->color(static::statusColor(...)),
+                Infolists\Components\TextEntry::make('number')->label('Nomor tiket')->copyable(),
+                Infolists\Components\TextEntry::make('description')->label('Kerusakan yang dilaporkan')->columnSpanFull(),
+                Infolists\Components\TextEntry::make('location')->label('Lokasi')->placeholder('Belum dicatat'),
                 Infolists\Components\TextEntry::make('category.name')->label('Kategori'),
-                Infolists\Components\TextEntry::make('title')->label('Judul')->columnSpanFull(),
-                Infolists\Components\TextEntry::make('description')->label('Laporan')->columnSpanFull(),
-                Infolists\Components\TextEntry::make('location')->label('Lokasi')->placeholder('-'),
-                Infolists\Components\TextEntry::make('reported_urgency')->label('Urgensi pelapor')->badge()->placeholder('-'),
                 Infolists\Components\TextEntry::make('reporter.name')->label('Pelapor'),
-                Infolists\Components\TextEntry::make('unit.name')->label('Unit')->placeholder('-'),
-                Infolists\Components\TextEntry::make('management.name')->label('Pengelola')->placeholder('-'),
-                Infolists\Components\TextEntry::make('assignee.name')->label('Petugas')->placeholder('-'),
-                Infolists\Components\TextEntry::make('activity.name')->label('Pengajuan terkait')->placeholder('-'),
-                Infolists\Components\TextEntry::make('created_at')->dateTime('d M Y H:i')->label('Dibuat'),
-            ])->columns(2),
-            Infolists\Components\Section::make('Penanganan tiket')
-                ->description('Lihat petugas penanggung jawab dan tahap pekerjaan saat ini. Hanya penugasan yang disetujui yang dapat dilanjutkan.')
-                ->schema([
-                    Infolists\Components\TextEntry::make('assignee.name')->label('Ditugaskan kepada')->placeholder('Belum ada petugas'),
-                    Infolists\Components\TextEntry::make('status')->label('Tahap saat ini')->badge(),
-                    Infolists\Components\TextEntry::make('maintenance.approver.name')->label('Disetujui oleh')->placeholder('Menunggu persetujuan'),
-                    Infolists\Components\TextEntry::make('maintenance.accepted_at')->label('Diterima petugas')->dateTime('d M Y H:i')->placeholder('Belum diterima'),
-                ])->columns(2),
+                Infolists\Components\TextEntry::make('unit.name')->label('Unit')->visible(fn (Ticket $record): bool => $record->unit !== null),
+                Infolists\Components\TextEntry::make('management.name')->label('Pengelola')->placeholder('Menunggu penetapan'),
+                Infolists\Components\TextEntry::make('assignee.name')->label('Petugas')->placeholder('Belum ditugaskan'),
+                Infolists\Components\TextEntry::make('priority')->label('Prioritas')->badge()
+                    ->formatStateUsing(fn (string $state): string => self::PRIORITY_LABELS[$state] ?? $state)
+                    ->color(fn (string $state): string => match ($state) {
+                        'critical' => 'danger', 'high' => 'warning', default => 'gray',
+                    }),
+                Infolists\Components\TextEntry::make('reported_urgency')->label('Urgensi pelapor')->badge()
+                    ->formatStateUsing(fn (string $state): string => ['normal' => 'Biasa', 'urgent' => 'Penting', 'emergency' => 'Darurat'][$state] ?? $state)
+                    ->visible(fn (Ticket $record): bool => filled($record->reported_urgency) && $record->reported_urgency !== 'normal'),
+                Infolists\Components\TextEntry::make('asset_safety')->label('Kelayakan aset')->badge()
+                    ->state(fn (Ticket $record): string => $record->maintenance?->asset_released_at
+                        ? 'Layak digunakan' : 'Belum dinyatakan layak digunakan')
+                    ->color(fn (Ticket $record): string => $record->maintenance?->asset_released_at ? 'success' : 'warning')
+                    ->visible(fn (Ticket $record): bool => $record->visibleAssets()->exists()
+                        && ($record->maintenance?->asset_hold_at !== null || $record->maintenance?->asset_released_at !== null)),
+                Infolists\Components\TextEntry::make('created_at')->dateTime('d M Y H:i')->label('Dilaporkan pada'),
+                Infolists\Components\TextEntry::make('activity.name')->label('Pengajuan terkait')->visible(fn (Ticket $record): bool => $record->activity !== null),
+                Infolists\Components\TextEntry::make('maintenance.response_due_at')->label('Tenggat respons')
+                    ->dateTime('d M Y H:i')->visible(fn (Ticket $record): bool => static::maySeeTechnicalDetails($record)
+                        && $record->maintenance?->response_due_at && ! $record->maintenance->responded_at
+                        && ! in_array($record->status, ['closed', 'cancelled'], true)),
+                Infolists\Components\TextEntry::make('maintenance.resolution_due_at')->label('Tenggat perbaikan')
+                    ->dateTime('d M Y H:i')->visible(fn (Ticket $record): bool => static::maySeeTechnicalDetails($record)
+                        && $record->maintenance?->resolution_due_at && ! in_array($record->status, ['closed', 'cancelled'], true)),
+            ])->columns(['default' => 1, 'md' => 3]),
             Infolists\Components\Section::make('Penanganan dan Hasil Perbaikan')
-                ->visible(fn ($record): bool => $record->maintenance !== null)
+                ->visible(fn (Ticket $record): bool => static::hasMaintenanceActivity($record)
+                    && ($record->maintenance->approved_at || $record->maintenance->accepted_at
+                        || filled($record->maintenance->diagnosis) || filled($record->maintenance->repair_actions)
+                        || filled($record->maintenance->outcome) || $record->maintenance->verified_at
+                        || $record->maintenance->final_approved_at || $record->maintenance->asset_released_at))
                 ->schema([
-                    Infolists\Components\TextEntry::make('maintenance.approver.name')->label('Disetujui oleh')->placeholder('Belum'),
-                    Infolists\Components\TextEntry::make('maintenance.approved_at')->label('Waktu persetujuan')->dateTime()->placeholder('-'),
-                    Infolists\Components\TextEntry::make('maintenance.technician.name')->label('Diterima teknisi')->placeholder('Belum'),
-                    Infolists\Components\TextEntry::make('maintenance.accepted_at')->label('Diterima pada')->dateTime()->placeholder('-'),
-                    Infolists\Components\TextEntry::make('maintenance.response_due_at')->label('Deadline respons')->dateTime(),
-                    Infolists\Components\TextEntry::make('maintenance.resolution_due_at')->label('Deadline perbaikan')->dateTime(),
-                    Infolists\Components\TextEntry::make('maintenance.diagnosis')->label('Analisis masalah')->placeholder('-')->columnSpanFull(),
-                    Infolists\Components\TextEntry::make('maintenance.repair_actions')->label('Tindakan perbaikan')->placeholder('-')->columnSpanFull(),
-                    Infolists\Components\TextEntry::make('maintenance.outcome')->label('Hasil pekerjaan')->badge()->placeholder('Belum'),
-                    Infolists\Components\TextEntry::make('maintenance.work_finished_at')->label('Pekerjaan selesai pada')->dateTime()->placeholder('-'),
-                    Infolists\Components\RepeatableEntry::make('maintenance.materials')->label('Material / Sparepart')->schema([
+                    Infolists\Components\TextEntry::make('maintenance.approver.name')->label('Disetujui oleh')->placeholder('Belum')
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
+                    Infolists\Components\TextEntry::make('maintenance.approved_at')->label('Waktu persetujuan')->dateTime()->placeholder('-')
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
+                    Infolists\Components\TextEntry::make('maintenance.technician.name')->label('Diterima teknisi')->placeholder('Belum')
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
+                    Infolists\Components\TextEntry::make('maintenance.accepted_at')->label('Diterima pada')->dateTime()->placeholder('-')
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
+                    Infolists\Components\TextEntry::make('maintenance.diagnosis')->label('Analisis masalah')->placeholder('-')->columnSpanFull()
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
+                    Infolists\Components\TextEntry::make('maintenance.repair_actions')->label('Tindakan perbaikan')->placeholder('-')->columnSpanFull()
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
+                    Infolists\Components\TextEntry::make('maintenance.outcome')->label('Hasil pekerjaan')->badge()->formatStateUsing(fn (string $state): string => ['complete' => 'Selesai sempurna', 'temporary' => 'Perbaikan sementara', 'unrepairable' => 'Tidak dapat diperbaiki'][$state] ?? $state)
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
+                    Infolists\Components\TextEntry::make('maintenance.work_finished_at')->label('Pekerjaan selesai pada')->dateTime()->placeholder('-')
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
+                    Infolists\Components\RepeatableEntry::make('maintenance.materials')->label('Material / Sparepart')->visible(fn (Ticket $record): bool => ! empty($record->maintenance?->materials))->schema([
                         Infolists\Components\TextEntry::make('name')->label('Material'),
                         Infolists\Components\TextEntry::make('quantity')->label('Jumlah'),
                         Infolists\Components\TextEntry::make('unit')->label('Satuan'),
                     ])->columns(3)->columnSpanFull(),
-                    Infolists\Components\TextEntry::make('maintenance.verifier.name')->label('Diverifikasi oleh')->placeholder('-'),
-                    Infolists\Components\TextEntry::make('maintenance.verified_at')->label('Verifikasi pada')->dateTime()->placeholder('-'),
-                    Infolists\Components\TextEntry::make('maintenance.finalApprover.name')->label('Disahkan oleh')->placeholder('-'),
-                    Infolists\Components\TextEntry::make('maintenance.final_approved_at')->label('Pengesahan akhir')->dateTime()->placeholder('-'),
-                    Infolists\Components\TextEntry::make('maintenance.asset_released_at')->label('Dinyatakan layak pakai')->dateTime()->placeholder('Belum'),
+                    Infolists\Components\TextEntry::make('maintenance.verifier.name')->label('Diverifikasi oleh')->placeholder('-')
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
+                    Infolists\Components\TextEntry::make('maintenance.verified_at')->label('Verifikasi pada')->dateTime()->placeholder('-')
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
+                    Infolists\Components\TextEntry::make('maintenance.finalApprover.name')->label('Disahkan oleh')->placeholder('-')
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
+                    Infolists\Components\TextEntry::make('maintenance.final_approved_at')->label('Pengesahan akhir')->dateTime()->placeholder('-')
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
+                    Infolists\Components\TextEntry::make('maintenance.asset_released_at')->label('Dinyatakan layak pakai')->dateTime()->placeholder('Belum')
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
                 ])->columns(2)->collapsible(),
             Infolists\Components\Section::make('Tindak Lanjut RKA')
                 ->visible(fn (Ticket $record) => $record->budgetBacklogEnabled()
@@ -297,25 +399,29 @@ class TicketResource extends Resource
                         ->columnSpanFull(),
                 ]),
             Infolists\Components\Section::make('Pelaksanaan dan QC V4')
-                ->visible(fn (Ticket $record) => $record->executionQcEnabled())
+                ->visible(fn (Ticket $record) => $record->executionQcEnabled()
+                    && ($record->maintenance?->accepted_at || $record->executionResults()->exists() || $record->executionProgress()->exists()))
                 ->schema([
+                    Infolists\Components\TextEntry::make('no_material_at')->label('Kebutuhan material')
+                        ->formatStateUsing(fn (): string => 'Dikonfirmasi tidak memerlukan material')
+                        ->visible(fn (Ticket $record): bool => $record->no_material_at !== null),
                     Infolists\Components\TextEntry::make('execution_summary')->label('Tahap pelaksanaan')
                         ->state(fn (Ticket $record) => app(\App\Services\WorkOrderExecutionService::class)->summary($record))->columnSpanFull(),
                     Infolists\Components\TextEntry::make('maintenance.execution_acknowledged_at')->label('Diketahui Supervisor & Manajer')
-                        ->dateTime()->placeholder('Belum lengkap'),
+                        ->dateTime()->visible(fn (Ticket $record): bool => $record->maintenance?->execution_acknowledged_at !== null),
                 ]),
             Infolists\Components\Section::make('Penerimaan & Penilaian Awal')
-                ->visible(fn (Ticket $record): bool => $record->usesAdvancedWorkflow() && $record->maintenance !== null)
+                ->visible(fn (Ticket $record): bool => $record->usesAdvancedWorkflow() && $record->maintenance !== null
+                    && ($record->workOrderIntake !== null || static::needsIntakeConfiguration($record)))
                 ->schema([
                     Infolists\Components\TextEntry::make('intake_configuration')->hiddenLabel()
-                        ->state('Jabatan penanggung jawab belum ditetapkan pada versi alur tiket ini.')
-                        ->visible(fn (Ticket $record): bool => $record->status === 'open' && ! $record->workOrderIntake
-                            && ! app(WorkOrderWorkflowService::class)->configuredDispositionAuthority($record))
+                        ->state('Jabatan penanggung jawab belum ditetapkan pada versi alur tiket ini. Periksa konfigurasi Work Order sebelum melanjutkan.')
+                        ->visible(static::needsIntakeConfiguration(...))
                         ->columnSpanFull(),
-                    Infolists\Components\TextEntry::make('workOrderIntake.receiver.name')->label('Diterima oleh')->placeholder('Belum diterima'),
-                    Infolists\Components\TextEntry::make('workOrderIntake.received_at')->label('Diterima pada')->dateTime()->placeholder('-'),
+                    Infolists\Components\TextEntry::make('workOrderIntake.receiver.name')->label('Diterima oleh')->visible(fn (Ticket $record): bool => $record->workOrderIntake !== null),
+                    Infolists\Components\TextEntry::make('workOrderIntake.received_at')->label('Diterima pada')->dateTime()->visible(fn (Ticket $record): bool => $record->workOrderIntake !== null),
                     Infolists\Components\RepeatableEntry::make('workOrderAssessments')->label('Riwayat penilaian')
-                        ->visible(fn (Ticket $record): bool => $record->workOrderIntake !== null)
+                        ->visible(fn (Ticket $record): bool => $record->workOrderAssessments()->exists())
                         ->schema([
                             Infolists\Components\TextEntry::make('version')->label('Versi'),
                             Infolists\Components\TextEntry::make('recorder.name')->label('Dicatat oleh'),
@@ -357,17 +463,24 @@ class TicketResource extends Resource
                         ->formatStateUsing(fn (?string $state): string => match ($state) {
                             'internal' => 'Internal', 'external' => 'Servis pihak ketiga',
                             'hybrid' => 'Internal dan pihak ketiga', default => '-',
-                        }),
-                    Infolists\Components\TextEntry::make('handlingPlan.vendor_name')->label('Vendor')->placeholder('-'),
-                    Infolists\Components\TextEntry::make('handlingPlan.vendor_scope')->label('Lingkup servis')->placeholder('-'),
+                        })->visible(fn (Ticket $record): bool => filled($record->handlingPlan?->execution_mode)),
+                    Infolists\Components\TextEntry::make('handlingPlan.vendor_name')->label('Vendor')->placeholder('-')
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
+                    Infolists\Components\TextEntry::make('handlingPlan.vendor_scope')->label('Lingkup servis')->placeholder('-')
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
                     Infolists\Components\TextEntry::make('handlingPlan.version')->label('Versi keputusan')->placeholder('-'),
                     Infolists\Components\TextEntry::make('handlingPlan.reason')->label('Dasar keputusan')->columnSpanFull(),
-                    Infolists\Components\TextEntry::make('handlingPlan.acknowledged_at')->label('Diketahui pelapor')->dateTime()->placeholder('-'),
-                    Infolists\Components\TextEntry::make('handlingPlan.vendor_reference')->label('Dokumen penyerahan vendor')->placeholder('-'),
-                    Infolists\Components\TextEntry::make('handlingPlan.vendor_completed_at')->label('Hasil servis diserahkan')->dateTime()->placeholder('-'),
-                    Infolists\Components\TextEntry::make('handlingPlan.vendor_inspection_notes')->label('Pemeriksaan servis')->placeholder('-')->columnSpanFull(),
+                    Infolists\Components\TextEntry::make('handlingPlan.acknowledged_at')->label('Diketahui pelapor')->dateTime()->placeholder('-')
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
+                    Infolists\Components\TextEntry::make('handlingPlan.vendor_reference')->label('Dokumen penyerahan vendor')->placeholder('-')
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
+                    Infolists\Components\TextEntry::make('handlingPlan.vendor_completed_at')->label('Hasil servis diserahkan')->dateTime()->placeholder('-')
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
+                    Infolists\Components\TextEntry::make('handlingPlan.vendor_inspection_notes')->label('Pemeriksaan servis')->placeholder('-')->columnSpanFull()
+                        ->visible(fn (Infolists\Components\TextEntry $component): bool => filled($component->getState())),
                     Infolists\Components\TextEntry::make('handlingPlan.vendor_accepted')->label('Hasil sesuai')
-                        ->formatStateUsing(fn ($state): string => $state === null ? 'Belum diperiksa' : ($state ? 'Ya' : 'Tidak')),
+                        ->formatStateUsing(fn ($state): string => $state === null ? 'Belum diperiksa' : ($state ? 'Ya' : 'Tidak'))
+                        ->visible(fn (Ticket $record): bool => $record->handlingPlan?->vendor_accepted !== null),
                 ])->columns(2)->collapsible(),
             Infolists\Components\Section::make('Tinjauan & Estimasi Biaya')
                 ->visible(fn ($record): bool => $record->workOrderEstimates()->exists())
@@ -386,7 +499,9 @@ class TicketResource extends Resource
                     ])->columns(3),
                 ])->collapsible(),
             Infolists\Components\Section::make('Persetujuan & Riwayat Revisi')
-                ->visible(fn ($record): bool => $record->workOrderApprovalHistory()->exists())
+                ->visible(fn (Ticket $record): bool => $record->workOrderEstimates()->exists()
+                    || $record->workOrderApprovalHistory()->where('status', '!=', 'pending')->exists()
+                    || $record->workOrderRevisions()->exists())
                 ->schema([
                     Infolists\Components\RepeatableEntry::make('workOrderApprovalHistory')->label('Seluruh keputusan')->schema([
                         Infolists\Components\TextEntry::make('revision')->label('Revisi'),
@@ -399,7 +514,8 @@ class TicketResource extends Resource
                         Infolists\Components\TextEntry::make('superseded_at')->label('Digantikan revisi')->dateTime()->placeholder('Aktif'),
                         Infolists\Components\TextEntry::make('notes')->label('Catatan / alasan')->columnSpanFull(),
                     ])->columns(3),
-                    Infolists\Components\RepeatableEntry::make('workOrderRevisions')->label('Pengiriman ulang')->schema([
+                    Infolists\Components\RepeatableEntry::make('workOrderRevisions')->label('Pengiriman ulang')
+                        ->visible(fn (Ticket $record): bool => $record->workOrderRevisions()->exists())->schema([
                         Infolists\Components\TextEntry::make('revision')->label('Revisi'),
                         Infolists\Components\TextEntry::make('target')->label('Bagian yang direvisi')
                             ->state(fn ($record): string => $record->target === 'plan' ? 'Rencana penanganan'
@@ -411,11 +527,13 @@ class TicketResource extends Resource
                 ])->collapsible(),
             Infolists\Components\Section::make('Aset terkait')->schema([
                 Infolists\Components\RepeatableEntry::make('visibleAssets')->hiddenLabel()->schema([
-                    Infolists\Components\TextEntry::make('asset_type')->label('Jenis'),
+                    Infolists\Components\TextEntry::make('asset_type')->label('Jenis')
+                        ->formatStateUsing(fn (string $state): string => app(TicketService::class)->assetTypeOptions()[$state] ?? $state),
                     Infolists\Components\TextEntry::make('asset_name')->label('Nama aset'),
                 ])->columns(2),
             ])->visible(fn (Ticket $record): bool => $record->visibleAssets()->exists())->collapsible(),
-            Infolists\Components\Section::make('Percakapan')->schema([
+            Infolists\Components\Section::make('Percakapan')
+                ->visible(fn (Ticket $record): bool => $record->visibleComments()->exists())->schema([
                 Infolists\Components\RepeatableEntry::make('visibleComments')
                     ->label('Komentar')->schema([
                         Infolists\Components\TextEntry::make('author.name')->label('Penulis'),
@@ -426,6 +544,7 @@ class TicketResource extends Resource
                         // to which it belongs. No public storage URL or custom JS.
                         Infolists\Components\RepeatableEntry::make('attachments')
                             ->label('Foto / dokumen komentar')
+                            ->visible(fn (\App\Models\TicketComment $record): bool => $record->attachments()->exists())
                             ->schema([
                                 Infolists\Components\ImageEntry::make('image_url')
                                     ->label('Foto')->height(120)->square()
@@ -433,7 +552,7 @@ class TicketResource extends Resource
                                     ->openUrlInNewTab()
                                     ->visible(fn (Infolists\Components\ImageEntry $component): bool => filled($component->getState())),
                                 Infolists\Components\TextEntry::make('original_name')
-                                    ->label('Lampiran')
+                                    ->label('Lampiran')->formatStateUsing(fn (\App\Models\TicketAttachment $record): string => static::attachmentLabel($record))
                                     ->url(fn (\App\Models\TicketAttachment $record): ?string => $record->mime_type === 'application/pdf'
                                         ? null : $record->preview_url)
                                     ->openUrlInNewTab()
@@ -446,43 +565,41 @@ class TicketResource extends Resource
                             ])->columns(3)->columnSpanFull(),
                     ])->columns(2),
             ])->collapsible(),
-            Infolists\Components\Section::make('Semua Lampiran')
-                ->description('Lampiran awal dan lampiran komentar. Foto/PDF dibuka privat; gunakan tautan unduh bila ingin menyimpan file.')
+            Infolists\Components\Section::make('Lampiran laporan')
+                ->visible(fn (Ticket $record): bool => $record->visibleAttachments()->whereNull('ticket_comment_id')->exists())
                 ->schema([
-                    Infolists\Components\RepeatableEntry::make('visibleAttachments')->hiddenLabel()->schema([
-                        Infolists\Components\TextEntry::make('original_name')->label('Lampiran')
-                            ->url(fn (\App\Models\TicketAttachment $record): ?string => $record->mime_type === 'application/pdf'
-                                ? null : $record->preview_url)
-                            ->openUrlInNewTab()
-                            ->suffixAction(static::previewPdfAttachmentAction()),
-                        Infolists\Components\TextEntry::make('download_url')->label('Unduh')
-                            ->formatStateUsing(fn (): string => 'Unduh file')
-                            ->url(fn (\App\Models\TicketAttachment $record): string => $record->download_url)
-                            ->openUrlInNewTab(),
-                        Infolists\Components\TextEntry::make('created_at')->dateTime('d M Y H:i')->label('Diunggah'),
-                    ])->columns(3),
-                ])->collapsed(),
-            Infolists\Components\Section::make('Audit Override Hierarki')->schema([
-                Infolists\Components\RepeatableEntry::make('operationalOverrides')->hiddenLabel()->schema([
-                    Infolists\Components\TextEntry::make('action')->label('Tindakan'),
-                    Infolists\Components\TextEntry::make('actor.name')->label('Dilakukan oleh'),
-                    Infolists\Components\TextEntry::make('subject.name')->label('Mewakili')->placeholder('-'),
-                    Infolists\Components\TextEntry::make('reason')->label('Alasan')->columnSpanFull(),
-                    Infolists\Components\TextEntry::make('from_status')->label('Dari')->placeholder('-'),
-                    Infolists\Components\TextEntry::make('to_status')->label('Ke')->placeholder('-'),
-                    Infolists\Components\TextEntry::make('created_at')->label('Waktu')->dateTime('d M Y H:i'),
-                ])->columns(3),
-            ])->visible(fn ($record): bool => auth()->user()?->isFacility() ?? false)
-                ->collapsed(),
-            Infolists\Components\Section::make('Audit perubahan')->schema([
-                Infolists\Components\RepeatableEntry::make('events')->hiddenLabel()->schema([
-                    Infolists\Components\TextEntry::make('action')->label('Aksi'),
-                    Infolists\Components\TextEntry::make('actor.name')->label('Aktor')->placeholder('-'),
-                    Infolists\Components\TextEntry::make('from_value')->label('Dari')->placeholder('-'),
-                    Infolists\Components\TextEntry::make('to_value')->label('Ke')->placeholder('-'),
-                    Infolists\Components\TextEntry::make('created_at')->dateTime('d M Y H:i')->label('Waktu'),
-                ])->columns(3),
-            ])->collapsed(),
+                    Infolists\Components\RepeatableEntry::make('visibleAttachments')->hiddenLabel()
+                        ->state(fn (Ticket $record) => $record->visibleAttachments()->whereNull('ticket_comment_id')->get())
+                        ->schema([
+                            Infolists\Components\ImageEntry::make('image_url')->label('Foto')->height(120)->square()
+                                ->url(fn (\App\Models\TicketAttachment $record): string => $record->preview_url)
+                                ->openUrlInNewTab()
+                                ->visible(fn (Infolists\Components\ImageEntry $component): bool => filled($component->getState())),
+                            Infolists\Components\TextEntry::make('original_name')->label('Lampiran')
+                                ->formatStateUsing(fn (\App\Models\TicketAttachment $record): string => static::attachmentLabel($record))
+                                ->url(fn (\App\Models\TicketAttachment $record): ?string => $record->mime_type === 'application/pdf' ? null : $record->preview_url)
+                                ->openUrlInNewTab()->suffixAction(static::previewPdfAttachmentAction()),
+                            Infolists\Components\TextEntry::make('download_url')->label('Unduh')
+                                ->formatStateUsing(fn (): string => 'Unduh file')
+                                ->url(fn (\App\Models\TicketAttachment $record): string => $record->download_url)
+                                ->openUrlInNewTab(),
+                        ])->columns(3),
+                ])->collapsible(),
+            Infolists\Components\Section::make('Riwayat penanganan')
+                ->visible(fn (Ticket $record): bool => $record->events()->whereIn('action', array_keys(self::MILESTONES))->exists())
+                ->schema([
+                    Infolists\Components\RepeatableEntry::make('events')->hiddenLabel()
+                        ->state(fn (Ticket $record) => $record->events()->whereIn('action', array_keys(self::MILESTONES))
+                            ->with('actor')->latest('created_at')->orderByDesc('id')->get())
+                        ->schema([
+                            Infolists\Components\TextEntry::make('action')->label('Perkembangan')
+                                ->formatStateUsing(fn (\App\Models\TicketEvent $record): string => self::MILESTONES[$record->action]
+                                    . (in_array($record->action, ['status', 'maintenance_waiting'], true) && $record->to_value
+                                        ? ': '.static::statusLabel($record->to_value) : '')),
+                            Infolists\Components\TextEntry::make('actor.name')->label('Oleh')->placeholder('Sistem'),
+                            Infolists\Components\TextEntry::make('created_at')->label('Waktu')->dateTime('d M Y H:i'),
+                        ])->columns(3)->contained(false),
+                ])->collapsible()->collapsed(fn (Ticket $record): bool => $record->events()->whereIn('action', array_keys(self::MILESTONES))->count() > 5),
         ]);
     }
 
@@ -492,12 +609,12 @@ class TicketResource extends Resource
             ->label('Lihat PDF')
             ->icon('heroicon-o-eye')
             ->visible(fn (\App\Models\TicketAttachment $record): bool => $record->mime_type === 'application/pdf')
-            ->modalHeading(fn (\App\Models\TicketAttachment $record): string => 'Pratinjau '.$record->original_name)
+            ->modalHeading(fn (\App\Models\TicketAttachment $record): string => 'Pratinjau '.static::attachmentLabel($record))
             ->modalWidth('7xl')
             ->modalSubmitAction(false)
             ->modalCancelActionLabel('Tutup')
             ->modalContent(fn (\App\Models\TicketAttachment $record) => view('filament.components.pdf-preview-modal', [
-                'title' => 'Lampiran '.$record->original_name,
+                'title' => 'Lampiran '.static::attachmentLabel($record),
                 'previewUrl' => $record->preview_url,
                 'downloadUrl' => $record->download_url,
             ]));

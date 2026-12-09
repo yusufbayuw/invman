@@ -154,7 +154,8 @@ class TicketWorkOrderMaterialsRelationManager extends RelationManager
                     Forms\Components\Textarea::make('reason')->label('Alasan kebutuhan')->required()->minLength(5),
                 ])
                 ->action(fn (WorkOrderMaterialLine $record, array $data) =>
-                    app(WorkOrderMaterialsService::class)->requestPurchase($record, auth()->user(), $data['quantity'], $data['reason'])),
+                    app(WorkOrderMaterialsService::class)->requestPurchase($record, auth()->user(), $data['quantity'], $data['reason']))
+                ->after(fn () => $this->dispatch('ticket-material-changed')),
             Tables\Actions\Action::make('submit_shortage')->label('Ajukan Kekurangan')
                 ->icon('heroicon-o-shopping-cart')->color('warning')
                 ->visible(fn (WorkOrderMaterialLine $record): bool => $this->v4() && $this->mayManage()
@@ -166,7 +167,8 @@ class TicketWorkOrderMaterialsRelationManager extends RelationManager
                     Forms\Components\Textarea::make('reason')->label('Alasan kebutuhan')->required()->minLength(5)->maxLength(2000),
                 ])
                 ->action(fn (WorkOrderMaterialLine $record, array $data) => app(WorkOrderMaterialsService::class)
-                    ->submitShortage($record, auth()->user(), $data['quantity'], $data['reason'], $data['submission_key'])),
+                    ->submitShortage($record, auth()->user(), $data['quantity'], $data['reason'], $data['submission_key']))
+                ->after(fn () => $this->dispatch('ticket-material-changed')),
             Tables\Actions\ActionGroup::make([
                 $this->dispositionAction('use', 'Catat Material Terpakai'),
                 $this->dispositionAction('return', 'Kembalikan Sisa Material'),
