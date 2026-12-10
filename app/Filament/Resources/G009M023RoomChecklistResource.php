@@ -135,7 +135,7 @@ class G009M023RoomChecklistResource extends Resource
                 Tables\Columns\ImageColumn::make('photo')
                     ->label('Foto')
                     ->square()
-                    ->simpleLightbox(),
+                    ->url(fn ($record): ?string => filled($record->photo) ? route('files.record', ['kind' => 'room-checklist', 'id' => $record->id]) : null),
                 Tables\Columns\TextColumn::make('notes')
                     ->label('Catatan')
                     ->limit(40)

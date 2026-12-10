@@ -73,6 +73,9 @@ class G003M006RoomResource extends Resource
                             ->placeholder('Tanpa Unit (Fasilitas)'),
                         \Filament\Infolists\Components\TextEntry::make('name')
                             ->label('Nama Ruangan'),
+                        \Filament\Infolists\Components\TextEntry::make('photo')
+                            ->label('Foto ruangan')->formatStateUsing(fn (): string => 'Lihat foto')
+                            ->url(fn (G003M006Room $record): ?string => filled($record->photo) ? route('files.record', ['kind' => 'room', 'id' => $record->id]) : null),
                         \Filament\Infolists\Components\ImageEntry::make('qrcode')
                             ->label('QR Code Jadwal')
                             ->disk('public')
@@ -146,6 +149,7 @@ class G003M006RoomResource extends Resource
                     ])
                     ->default('Tersedia'),
                 Forms\Components\FileUpload::make('photo')
+                    ->directory('room-photos')
                     ->label('Foto Ruangan')
                     ->image()
                     ->columnSpanFull(),
@@ -218,16 +222,8 @@ class G003M006RoomResource extends Resource
                     ->icon('heroicon-o-eye')
                     ->color('gray')
                     ->visible(fn (): bool => app(\App\Services\ModuleManager::class)->enabled('public_schedule'))
-                    ->modalHeading('Pratinjau QR Ruangan A4')
-                    ->modalWidth('7xl')
-                    ->modalSubmitAction(false)
-                    ->modalCancelActionLabel('Tutup')
-                    ->modalContent(fn (G003M006Room $record) => view('filament.components.pdf-preview-modal', [
-                        'title' => 'QR Ruangan '.$record->name,
-                        'previewUrl' => route('public.rooms.qrcode-pdf', [
-                            'room' => $record->qr_uuid, 'preview' => 1,
-                        ]),
-                        'downloadUrl' => $record->qrCodePdfUrl(),
+                    ->url(fn (G003M006Room $record) => route('public.rooms.qrcode-pdf', [
+                        'room' => $record->qr_uuid, 'preview' => 1,
                     ])),
                 Tables\Actions\ViewAction::make(),
                 Tables\Actions\EditAction::make(),

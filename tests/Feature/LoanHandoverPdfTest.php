@@ -353,17 +353,56 @@ class LoanHandoverPdfTest extends TestCase
         Livewire::withQueryParams(['type' => 'room', 'reservation' => $reservation->id])
             ->actingAs($borrower)->test(PeminjamanSerahTerima::class)
             ->assertSee('Lihat Bukti PDF')
-            ->mountAction('downloadHandoverPdf')
-            ->assertSee('Pratinjau Bukti Serah-Terima')
-            ->assertSee('Unduh PDF');
+            ->assertActionHasUrl('downloadHandoverPdf', $this->url('room', $reservation->id).'?preview=1');
 
         $component = Livewire::actingAs($borrower)->test(PeminjamanSaya::class);
         $record = $component->instance()->getTableRecords()
             ->firstWhere('reservation_id', $reservation->id);
         $this->assertNotNull($record);
         $component->assertTableActionVisible('download_handover_pdf', $record)
-            ->mountTableAction('download_handover_pdf', $record)
-            ->assertSee('Pratinjau Bukti Serah-Terima')
-            ->assertSee('Unduh PDF');
+            ->assertTableActionHasUrl('download_handover_pdf', $this->url('room', $reservation->id).'?preview=1', $record);
     }
+    public function test_record_file_viewer_reauthorizes_private_receipts_and_activity_documents(): void
+    {
+        [$borrower, $manager, $outsider, $reservation] = $this->room(ReservationStatus::CheckedOut->value);
+        Storage::fake('local');
+        Storage::fake('public');
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadHTML('<h1>Simulasi</h1>')->output();
+        Storage::disk('local')->put('loan-checkout-receipts/proof.pdf', $pdf);
+        $receipt = LoanHandoverReceipt::query()->create([
+            'receipt_number' => 'TEST-PREVIEW-01', 'reservation_type' => 'room', 'reservation_id' => $reservation->id,
+            'g004_m008_activity_id' => $reservation->g004_m008_activity_id, 'direction' => 'checkout',
+            'initiated_by' => $manager->id, 'proof_path' => 'loan-checkout-receipts/proof.pdf',
+        ]);
+        $url = route('files.record', ['kind' => 'handover', 'id' => $receipt->id]);
+        $this->get($url)->assertRedirect();
+        $this->actingAs($outsider)->get($url)->assertNotFound();
+        $preview = $this->actingAs($borrower)->get($url)->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertStringContainsString('inline', $preview->headers->get('Content-Disposition'));
+        $this->assertStringContainsString('no-store', $preview->headers->get('Cache-Control'));
+        $download = $this->actingAs($manager)->get($url.'?download=1')->assertOk();
+        $this->assertStringContainsString('attachment', $download->headers->get('Content-Disposition'));
+
+        $activity = $reservation->activity;
+        Storage::disk('public')->put('loan-request-attachments/test.txt', 'Example text');
+        $activity->forceFill(['attachment' => 'loan-request-attachments/test.txt'])->save();
+        $activityUrl = route('files.record', ['kind' => 'activity', 'id' => $activity->id]);
+        $this->actingAs($borrower)->get($activityUrl)->assertOk();
+        $this->actingAs($manager)->get($activityUrl)->assertNotFound();
+        $this->actingAs($outsider)->get($activityUrl)->assertNotFound();
+
+        Storage::disk('public')->put('loan-request-attachments/test.html', '<script>alert(1)</script>');
+        $activity->forceFill(['attachment' => 'loan-request-attachments/test.html'])->save();
+        $response = $this->actingAs($borrower)->get($activityUrl)->assertOk()->assertHeader('Content-Type', 'application/octet-stream');
+        $this->assertStringContainsString('attachment', $response->headers->get('Content-Disposition'));
+        $activity->forceFill(['attachment' => 'loan-request-attachments/../test.txt'])->save();
+        $this->actingAs($borrower)->get($activityUrl)->assertNotFound();
+
+        $admin = User::factory()->create();
+        $admin->assignRole(config('role.admin'));
+        app(\App\Services\ModuleManager::class)->save($admin, ['loans_room' => false]);
+        $this->actingAs($borrower)->get($url)->assertNotFound();
+        $this->actingAs($borrower)->get($activityUrl)->assertNotFound();
+    }
+
 }

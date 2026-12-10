@@ -1,0 +1,69 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\ChMessage;
+use App\Models\User;
+use App\Services\ApplicationSettings;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+class GlobalFileViewerTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_global_viewer_is_mounted_on_both_panels_and_closed_by_default(): void
+    {
+        foreach (['/', '/admin/login'] as $url) {
+            $this->get($url)->assertOk()
+                ->assertSee('id="file-preview-modal"', false)
+                ->assertSee('#file-preview-modal:not([open])', false)
+                ->assertSee('credentials:', false);
+        }
+    }
+
+    public function test_chat_preview_is_bound_to_message_participant_and_module(): void
+    {
+        Storage::fake('public');
+        config()->set('chatify.storage_disk_name', 'public');
+        $sender = User::factory()->create();
+        $recipient = User::factory()->create();
+        $outsider = User::factory()->create();
+        Storage::disk('public')->put('attachments/viewer.txt', 'Synthetic chat attachment');
+        $message = ChMessage::query()->create([
+            'from_id' => $sender->id, 'to_id' => $recipient->id, 'body' => '',
+            'attachment' => json_encode(['new_name' => 'viewer.txt', 'old_name' => 'Catatan.txt']),
+        ]);
+        $url = route('files.chat', ['message' => $message->id]);
+        $this->get($url)->assertRedirect();
+        $this->actingAs($outsider)->get($url)->assertNotFound();
+        $this->actingAs($outsider)->get($url.'?download=1')->assertNotFound();
+        $this->actingAs($sender)->get($url)->assertOk()->assertHeader('Content-Type', 'text/plain; charset=utf-8');
+        $this->actingAs($recipient)->get($url)->assertOk();
+        $download = $this->actingAs($recipient)->get($url.'?download=1')->assertOk();
+        $this->assertStringContainsString('attachment', $download->headers->get('Content-Disposition'));
+        app(ApplicationSettings::class)->setChatEnabled(false);
+        $this->actingAs($sender)->get($url)->assertNotFound();
+    }
+    public function test_master_photo_viewer_checks_resource_permission_and_module(): void
+    {
+        Storage::fake('public');
+        config()->set('filament.default_filesystem_disk', 'public');
+        $this->seed(\Database\Seeders\RoleSeeder::class);
+        $admin = User::factory()->create();
+        $admin->assignRole(config('role.admin'));
+        $outsider = User::factory()->create();
+        $image = \Illuminate\Http\UploadedFile::fake()->image('building.png', 16, 16);
+        Storage::disk('public')->put('building-photos/test.png', $image->getContent());
+        $building = \App\Models\G003M004Building::query()->create([
+            'name' => 'Gedung latihan', 'photo' => 'building-photos/test.png',
+        ]);
+        $url = route('files.record', ['kind' => 'building', 'id' => $building->id]);
+        $this->actingAs($outsider)->get($url)->assertNotFound();
+        $this->actingAs($admin)->get($url)->assertOk()->assertHeader('Content-Type', 'image/png');
+        app(\App\Services\ModuleManager::class)->save($admin, ['rooms' => false]);
+        $this->actingAs($admin)->get($url)->assertNotFound();
+    }
+
+}

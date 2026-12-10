@@ -63,7 +63,8 @@ class G007M014RoomHistoryResource extends Resource
                         Infolists\Components\ImageEntry::make('photo')
                             ->label('Foto Dokumentasi')
                             ->height(220)
-                            ->columnSpanFull(),
+                            ->columnSpanFull()
+                            ->url(fn ($record): ?string => filled($record->photo) ? route('files.record', ['kind' => 'room-history', 'id' => $record->id]) : null),
                     ]),
             ]);
     }
@@ -128,7 +129,8 @@ class G007M014RoomHistoryResource extends Resource
                     ->placeholder('-'),
                 Tables\Columns\ImageColumn::make('photo')
                     ->label('Foto')
-                    ->square(),
+                    ->square()
+                    ->url(fn ($record): ?string => filled($record->photo) ? route('files.record', ['kind' => 'room-history', 'id' => $record->id]) : null),
                 Tables\Columns\TextColumn::make('created_at')
                     ->label('Waktu Kejadian')
                     ->dateTime('d M Y, H:i')

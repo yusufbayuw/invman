@@ -356,21 +356,10 @@ class PeminjamanSaya extends Page implements HasTable
                         ReservationStatus::Returned->value,
                     ], true) && app(\App\Services\LoanHandoverQrService::class)
                         ->canView(auth()->user(), static::reservationForNeed($record)))
-                    ->modalHeading('Pratinjau Bukti Serah-Terima')
-                    ->modalWidth('7xl')
-                    ->modalSubmitAction(false)
-                    ->modalCancelActionLabel('Tutup')
-                    ->modalContent(fn (LoanRequestNeed $record) => view('filament.components.pdf-preview-modal', [
-                        'title' => 'Bukti Serah-Terima',
-                        'previewUrl' => route('loans.handover.pdf', [
-                            'type' => $record->type,
-                            'reservation' => $record->reservation_id,
-                            'preview' => 1,
-                        ]),
-                        'downloadUrl' => route('loans.handover.pdf', [
-                            'type' => $record->type,
-                            'reservation' => $record->reservation_id,
-                        ]),
+                    ->url(fn (LoanRequestNeed $record) => route('loans.handover.pdf', [
+                        'type' => $record->type,
+                        'reservation' => $record->reservation_id,
+                        'preview' => 1,
                     ])),
                 Tables\Actions\Action::make('view')
                     ->label('Lihat Kegiatan')

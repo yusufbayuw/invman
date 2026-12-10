@@ -37,6 +37,7 @@ class PublicPanelProvider extends PanelProvider
             ->favicon(asset('images/app/fav.png'))
             ->renderHook(PanelsRenderHook::TOPBAR_START, fn () => view('filament.components.public-mobile-logo'))
             ->renderHook(PanelsRenderHook::HEAD_END, fn () => view('pwa.meta'))
+            ->renderHook(PanelsRenderHook::BODY_END, fn () => view('components.file-preview-modal'))
             ->renderHook(PanelsRenderHook::BODY_END, fn () => view('pwa.client'))
             ->darkMode(false)
             ->navigation(false)

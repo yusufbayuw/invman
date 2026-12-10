@@ -542,7 +542,7 @@ class TicketResource extends Resource
                         Infolists\Components\TextEntry::make('body')->label('Isi')->columnSpanFull(),
                         Infolists\Components\IconEntry::make('is_internal')->label('Internal')->boolean(),
                         // Native Filament entries render each upload beside the comment
-                        // to which it belongs. No public storage URL or custom JS.
+                        // to which it belongs. The viewer uses the authorized attachment route.
                         Infolists\Components\RepeatableEntry::make('attachments')
                             ->label('Foto / dokumen komentar')
                             ->visible(fn (\App\Models\TicketComment $record): bool => $record->attachments()->exists())
@@ -550,14 +550,10 @@ class TicketResource extends Resource
                                 Infolists\Components\ImageEntry::make('image_url')
                                     ->label('Foto')->height(120)->square()
                                     ->url(fn (\App\Models\TicketAttachment $record): string => $record->preview_url)
-                                    ->openUrlInNewTab()
                                     ->visible(fn (Infolists\Components\ImageEntry $component): bool => filled($component->getState())),
                                 Infolists\Components\TextEntry::make('original_name')
                                     ->label('Lampiran')->formatStateUsing(fn (\App\Models\TicketAttachment $record): string => static::attachmentLabel($record))
-                                    ->url(fn (\App\Models\TicketAttachment $record): ?string => $record->mime_type === 'application/pdf'
-                                        ? null : $record->preview_url)
-                                    ->openUrlInNewTab()
-                                    ->suffixAction(static::previewPdfAttachmentAction()),
+                                    ->url(fn (\App\Models\TicketAttachment $record): string => $record->preview_url),
                                 Infolists\Components\TextEntry::make('download_url')
                                     ->label('Unduh')
                                     ->formatStateUsing(fn (): string => 'Unduh file')
@@ -574,12 +570,10 @@ class TicketResource extends Resource
                         ->schema([
                             Infolists\Components\ImageEntry::make('image_url')->label('Foto')->height(120)->square()
                                 ->url(fn (\App\Models\TicketAttachment $record): string => $record->preview_url)
-                                ->openUrlInNewTab()
                                 ->visible(fn (Infolists\Components\ImageEntry $component): bool => filled($component->getState())),
                             Infolists\Components\TextEntry::make('original_name')->label('Lampiran')
                                 ->formatStateUsing(fn (\App\Models\TicketAttachment $record): string => static::attachmentLabel($record))
-                                ->url(fn (\App\Models\TicketAttachment $record): ?string => $record->mime_type === 'application/pdf' ? null : $record->preview_url)
-                                ->openUrlInNewTab()->suffixAction(static::previewPdfAttachmentAction()),
+                                ->url(fn (\App\Models\TicketAttachment $record): string => $record->preview_url),
                             Infolists\Components\TextEntry::make('download_url')->label('Unduh')
                                 ->formatStateUsing(fn (): string => 'Unduh file')
                                 ->url(fn (\App\Models\TicketAttachment $record): string => $record->download_url)
@@ -602,23 +596,6 @@ class TicketResource extends Resource
                         ])->columns(3)->contained(false),
                 ])->collapsible()->collapsed(fn (Ticket $record): bool => $record->events()->whereIn('action', array_keys(self::MILESTONES))->count() > 5),
         ]);
-    }
-
-    private static function previewPdfAttachmentAction(): Infolists\Components\Actions\Action
-    {
-        return Infolists\Components\Actions\Action::make('previewPdf')
-            ->label('Lihat PDF')
-            ->icon('heroicon-o-eye')
-            ->visible(fn (\App\Models\TicketAttachment $record): bool => $record->mime_type === 'application/pdf')
-            ->modalHeading(fn (\App\Models\TicketAttachment $record): string => 'Pratinjau '.static::attachmentLabel($record))
-            ->modalWidth('7xl')
-            ->modalSubmitAction(false)
-            ->modalCancelActionLabel('Tutup')
-            ->modalContent(fn (\App\Models\TicketAttachment $record) => view('filament.components.pdf-preview-modal', [
-                'title' => 'Lampiran '.static::attachmentLabel($record),
-                'previewUrl' => $record->preview_url,
-                'downloadUrl' => $record->download_url,
-            ]));
     }
 
     public static function getPages(): array

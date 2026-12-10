@@ -136,6 +136,17 @@ async function check(id, user, mobile, fn) {
         await page.locator('canvas').first().waitFor({ state: 'visible' });
         await layout();
         await page.screenshot({ path: path.join(out, 'essential-report-desktop.png') });
+        await open('/admin/tiket/' + fixture.repair.id);
+        const previewLink = page.locator('a[href*="/perawatan/pdf"][href*="preview=1"]:visible').first();
+        await previewLink.waitFor();
+        const beforePreview = page.url();
+        await previewLink.click();
+        const viewer = page.locator('#file-preview-modal[open]');
+        await viewer.locator('iframe[src^="blob:"]').waitFor({ timeout: 30000 });
+        assert.equal(page.url(), beforePreview, 'Document preview must not navigate away');
+        assert.ok(!(await viewer.locator('[data-preview-download]').getAttribute('href')).includes('preview=1'));
+        await page.keyboard.press('Escape');
+        await viewer.waitFor({ state: 'hidden' });
         await open('/admin/work-order-workflows/create');
         await page.getByRole('button', { name: 'Gunakan Alur Standar V4', exact: true }).click();
         const dialog = page.locator('.fi-modal-window:visible').last();

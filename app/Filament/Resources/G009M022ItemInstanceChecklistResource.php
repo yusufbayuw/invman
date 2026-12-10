@@ -129,7 +129,7 @@ class G009M022ItemInstanceChecklistResource extends Resource
                 Tables\Columns\ImageColumn::make('photo')
                     ->label('Foto')
                     ->square()
-                    ->simpleLightbox(),
+                    ->url(fn ($record): ?string => filled($record->photo) ? route('files.record', ['kind' => 'item-checklist', 'id' => $record->id]) : null),
                 Tables\Columns\TextColumn::make('is_ok')
                     ->label('Kondisi')
                     ->badge()

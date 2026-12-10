@@ -16,6 +16,8 @@ class TicketVisibleAttachmentsRelationManager extends ReadOnlyRelationManager
     {
         return parent::table($table)->actions([
             ViewAction::make()->label('Rincian'),
+            Action::make('preview')->label('Lihat berkas')->icon('heroicon-o-eye')
+                ->url(fn ($record) => $record->preview_url),
             Action::make('download')->label('Unduh Berkas')->icon('heroicon-o-arrow-down-tray')
                 ->url(fn ($record) => route('tickets.attachment', ['attachment' => $record->id, 'download' => 1])),
         ]);

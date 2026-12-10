@@ -74,6 +74,21 @@ Route::get('/pinjam/bukti/{type}/{reservation}/pdf', LoanHandoverPdfController::
     ->whereUuid('reservation')
     ->name('loans.handover.pdf');
 
+Route::get('/files/record/{kind}/{id}', \App\Http\Controllers\RecordFileController::class)
+    ->middleware(['auth', 'throttle:60,1'])->where(['kind' => '[a-z-]+', 'id' => '[0-9a-fA-F-]+'])
+    ->name('files.record');
+
+Route::get('/files/chat/{message}', [\App\Http\Controllers\RecordFileController::class, 'chat'])
+    ->middleware(['auth', 'throttle:60,1'])->where('message', '[0-9a-fA-F-]+')->name('files.chat');
+
+Route::get('/files/cash/{order}/{entry}', function (\Illuminate\Http\Request $request, \App\Models\WorkOrderMaterialOrder $order, int $entry) {
+    try {
+        return app(\App\Services\WorkOrderCashService::class)->serveEvidence($order, $request->user(), $entry, $request->boolean('download'));
+    } catch (\Illuminate\Validation\ValidationException) {
+        abort(404);
+    }
+})->middleware(['auth', 'throttle:30,1'])->whereNumber(['order', 'entry'])->name('files.cash');
+
 Route::get('/pinjam/scan/{type}/{reservation}', function (string $type, string $reservation) {
     $qr = app(LoanHandoverQrService::class);
     $record = $qr->resolve($type, $reservation);

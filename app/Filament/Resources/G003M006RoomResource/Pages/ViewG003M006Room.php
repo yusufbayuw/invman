@@ -18,16 +18,8 @@ class ViewG003M006Room extends ViewRecord
                 ->icon('heroicon-o-eye')
                 ->color('gray')
                 ->visible(fn (): bool => app(\App\Services\ModuleManager::class)->enabled('public_schedule'))
-                ->modalHeading('Pratinjau QR Ruangan A4')
-                ->modalWidth('7xl')
-                ->modalSubmitAction(false)
-                ->modalCancelActionLabel('Tutup')
-                ->modalContent(fn () => view('filament.components.pdf-preview-modal', [
-                    'title' => 'QR Ruangan '.$this->getRecord()->name,
-                    'previewUrl' => route('public.rooms.qrcode-pdf', [
-                        'room' => $this->getRecord()->qr_uuid, 'preview' => 1,
-                    ]),
-                    'downloadUrl' => $this->getRecord()->qrCodePdfUrl(),
+                ->url(fn () => route('public.rooms.qrcode-pdf', [
+                    'room' => $this->getRecord()->qr_uuid, 'preview' => 1,
                 ])),
             Actions\EditAction::make(),
         ];

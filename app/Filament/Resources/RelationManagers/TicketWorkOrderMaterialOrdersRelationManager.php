@@ -388,14 +388,17 @@ class TicketWorkOrderMaterialOrdersRelationManager extends RelationManager
                             ' · Nota tertunda '.$rp($b->pendingSpend).' · Pengembalian tertunda '.$rp($b->pendingReturn).
                             "\n\n".$history];
                     }),
-                Tables\Actions\Action::make('cash_download_invoice')->label('Unduh Nota')
+                Tables\Actions\Action::make('cash_download_invoice')->label('Lihat Nota')
                     ->visible(fn (WorkOrderMaterialOrder $record) => $this->mayReadCash($record) && $this->cashOptions($record, ['spend']) !== [])
                     ->form([
                         Forms\Components\Select::make('entry_id')->label('Nota')->required()
                             ->options(fn (WorkOrderMaterialOrder $record) => $this->cashOptions($record, ['spend'])),
                     ])
-                    ->action(fn (WorkOrderMaterialOrder $record, array $data) => app(WorkOrderCashService::class)->download(
-                        $record, auth()->user(), (int) $data['entry_id'])),
+                    ->action(function (WorkOrderMaterialOrder $record, array $data): void {
+                        abort_unless($this->mayReadCash($record)
+                            && array_key_exists((int) $data['entry_id'], $this->cashOptions($record, ['spend'])), 404);
+                        $this->dispatch('file-preview:open', url: route('files.cash', ['order' => $record->id, 'entry' => $data['entry_id']]), name: 'Nota pembelian');
+                    }),
             ])->label('Kas Belanja')->button()->icon('heroicon-o-banknotes')
                 ->visible(fn (WorkOrderMaterialOrder $record) => $this->mayReadCash($record)),
             Tables\Actions\Action::make('receive')->label('Terima Barang')

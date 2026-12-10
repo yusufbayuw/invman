@@ -20,16 +20,16 @@ $timeAndSeen = "<span data-time='$created_at' class='message-time'>
                 {!! $timeAndSeen !!}
                 {{-- If attachment is a file --}}
                 @if(@$attachment->type == 'file')
-                <a href="{{ route(config('chatify.attachments.download_route_name'), ['fileName'=>$attachment->file]) }}" class="file-download">
+                <a href="{{ route('files.chat', ['message' => $id]) }}" class="file-download">
                     <span class="fas fa-file"></span> {{$attachment->title}}</a>
                 @endif
             </div>
         @endif
         @if(@$attachment->type == 'image')
         <div class="image-wrapper" style="text-align: {{$isSender ? 'end' : 'start'}}">
-            <div class="image-file chat-image" style="background-image: url('{{ Chatify::getAttachmentUrl($attachment->file) }}')">
+            <a href="{{ route('files.chat', ['message' => $id]) }}" class="image-file" aria-label="Lihat lampiran gambar" style="display:block;background-image: url('{{ route('files.chat', ['message' => $id]) }}')">
                 <div>{{ $attachment->title }}</div>
-            </div>
+            </a>
             <div style="margin-bottom:5px">
                 {!! $timeAndSeen !!}
             </div>

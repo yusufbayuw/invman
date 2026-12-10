@@ -133,7 +133,7 @@ class G009M024VehicleChecklistResource extends Resource
                 Tables\Columns\ImageColumn::make('photo')
                     ->label('Foto')
                     ->square()
-                    ->simpleLightbox(),
+                    ->url(fn ($record): ?string => filled($record->photo) ? route('files.record', ['kind' => 'vehicle-checklist', 'id' => $record->id]) : null),
                 Tables\Columns\TextColumn::make('notes')
                     ->label('Catatan')
                     ->limit(40)

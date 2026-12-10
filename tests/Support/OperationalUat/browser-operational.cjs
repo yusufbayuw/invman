@@ -53,12 +53,14 @@ async function comment(p,id,username,r){await p.goto(base+'/admin/tiket/'+id);r.
     'Open modal viewer','Verify authorized inline PDF','Download PDF','Close modal',
    ],'Viewer opens and both preview/download are valid PDF documents',async r=>{
     await p.goto(base+'/admin/tiket/'+ticket('sd'));
-    await p.getByRole('button',{name:'Lihat Form Perawatan',exact:true}).click();
-    const dialog=p.locator('.fi-modal-window:visible').last();
-    await dialog.waitFor({state:'visible'});
-    const frame=dialog.locator('iframe').first();
-    const previewUrl=await frame.getAttribute('src');
-    const downloadUrl=await dialog.getByRole('link',{name:'Unduh PDF',exact:true}).getAttribute('href');
+    const previewLink=p.getByRole('link',{name:'Lihat Form Perawatan',exact:true});
+    const previewUrl=await previewLink.getAttribute('href');
+    const previousUrl=p.url();
+    await previewLink.click();
+    const dialog=p.locator('#file-preview-modal[open]');
+    await dialog.locator('iframe[src^="blob:"]').waitFor({timeout:30000});
+    assert.equal(p.url(),previousUrl);
+    const downloadUrl=await dialog.locator('[data-preview-download]').getAttribute('href');
     assert.ok(previewUrl?.includes('preview=1'),'Preview iframe is missing');
     assert.ok(downloadUrl,'Download action is missing');
     const preview=await ctx.request.get(new URL(previewUrl,base).toString());
@@ -75,7 +77,7 @@ async function comment(p,id,username,r){await p.goto(base+'/admin/tiket/'+id);r.
     r.evidence.push(await shot(p,'wo-pdf-modal'));
     await fs.writeFile(path.join(out,'work-order-browser-authorized.pdf'),downloadBody);
     r.evidence.push('work-order-browser-authorized.pdf');
-    await dialog.locator('button.fi-modal-close-btn').click();
+    await dialog.locator('button[data-preview-close]').first().click();
     await dialog.waitFor({state:'hidden'});
     return{status:200,previewBytes:previewBody.length,downloadBytes:downloadBody.length};
    });

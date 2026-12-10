@@ -497,6 +497,16 @@ class WorkOrderProcurementV4Test extends TestCase
         $expense = $cash->expense($order, $d['team'], $revision->id, $advance->id, 850000, 2, 'Toko Panel', 'INV-01', $invoice, (string) Str::uuid());
         $this->denied(fn () => $cash->summary($order, $d['reporter']));
         $this->denied(fn () => $cash->download($order, $d['reporter'], $expense->id));
+        $invoiceUrl = route('files.cash', ['order' => $order->id, 'entry' => $expense->id]);
+        $this->actingAs($d['reporter'])->get($invoiceUrl)->assertNotFound();
+        $this->actingAs($d['reporter'])->get($invoiceUrl.'?download=1')->assertNotFound();
+        $preview = $this->actingAs($d['staff'])->get($invoiceUrl)->assertOk()->assertHeader('Content-Type', 'image/png');
+        $this->assertStringContainsString('inline', $preview->headers->get('Content-Disposition'));
+        $this->assertStringContainsString('no-store', $preview->headers->get('Cache-Control'));
+        $this->assertStringContainsString('attachment', $this->actingAs($d['team'])->get($invoiceUrl.'?download=1')->assertOk()->headers->get('Content-Disposition'));
+        $this->assertDatabaseHas('ticket_events', ['ticket_id' => $ticket->id, 'action' => 'work_order_cash_receipt_viewed']);
+        $this->actingAs($d['staff'])->get(route('files.cash', ['order' => $order->id, 'entry' => $advance->id]))->assertNotFound();
+
         $this->denied(fn () => $cash->returnCash($order, $d['team'], $revision->id, $advance->id, 150001, 'RET-01', (string) Str::uuid()));
         $this->assertSame(1000000, $cash->summary($order, $d['staff'])->outstanding);
         $this->denied(fn () => $cash->declareDone($order, $d['team'], $revision->id, 'Nota masih menunggu.'));

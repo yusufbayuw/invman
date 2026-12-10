@@ -263,21 +263,10 @@ class PeminjamanSerahTerima extends Page implements HasForms
                 ->label('Lihat Bukti PDF')
                 ->icon('heroicon-o-eye')
                 ->color('gray')
-                ->modalHeading('Pratinjau Bukti Serah-Terima')
-                ->modalWidth('7xl')
-                ->modalSubmitAction(false)
-                ->modalCancelActionLabel('Tutup')
-                ->modalContent(fn () => view('filament.components.pdf-preview-modal', [
-                    'title' => 'Bukti Serah-Terima',
-                    'previewUrl' => route('loans.handover.pdf', [
-                        'type' => $this->type,
-                        'reservation' => $this->reservation()->getKey(),
-                        'preview' => 1,
-                    ]),
-                    'downloadUrl' => route('loans.handover.pdf', [
-                        'type' => $this->type,
-                        'reservation' => $this->reservation()->getKey(),
-                    ]),
+                ->url(fn () => route('loans.handover.pdf', [
+                    'type' => $this->type,
+                    'reservation' => $this->reservation()->getKey(),
+                    'preview' => 1,
                 ])),
             Actions\Action::make('confirmCheckout')
                 ->label('Konfirmasi Penerimaan')

@@ -64,6 +64,7 @@ class AdminPanelProvider extends PanelProvider
                 ? view('filament.components.shield-role-guidance') : '')
             ->renderHook(PanelsRenderHook::CONTENT_START, fn () => auth()->check()
                 ? view('pwa.onboarding') : '')
+            ->renderHook(PanelsRenderHook::BODY_END, fn () => view('components.file-preview-modal'))
             ->renderHook(PanelsRenderHook::BODY_END, fn () => view('pwa.client'))
             ->renderHook(PanelsRenderHook::BODY_END, fn () => view('filament.components.session-recovery'))
             ->login(Login::class)

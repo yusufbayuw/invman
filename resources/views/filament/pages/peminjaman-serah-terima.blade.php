@@ -31,6 +31,9 @@
                             <p class="font-semibold">Bukti penyerahan awal: {{ $outboundReceipt->receipt_number }}</p>
                             <p class="text-xs text-gray-500">Pengelola: {{ $outboundReceipt->manager_confirmed_at?->format('d M Y H:i') ?? 'Belum konfirmasi' }}</p>
                             <p class="text-xs text-gray-500">Peminjam: {{ $outboundReceipt->borrower_confirmed_at?->format('d M Y H:i') ?? 'Belum konfirmasi' }}</p>
+                            @if($outboundReceipt->proof_path)
+                                <a class="text-sm font-medium text-primary-600" href="{{ route('files.record', ['kind' => 'handover', 'id' => $outboundReceipt->id]) }}">Lihat bukti penyerahan</a>
+                            @endif
                             @if($outboundReceipt->checkout_odometer !== null)
                                 <p class="text-xs text-gray-500">Kilometer awal: {{ number_format($outboundReceipt->checkout_odometer) }} km</p>
                             @endif
@@ -42,6 +45,9 @@
                     @if($record->returnReceipt)
                         <div class="rounded-lg bg-gray-50 p-3 dark:bg-white/5">
                             <p class="font-semibold">Bukti pengembalian: {{ $record->returnReceipt->receipt_number }}</p>
+                            @if($record->returnReceipt->proof_path)
+                                <a class="text-sm font-medium text-primary-600" href="{{ route('files.record', ['kind' => 'handover', 'id' => $record->returnReceipt->id]) }}">Lihat bukti pengembalian</a>
+                            @endif
                             <p class="text-xs text-gray-500">Pemohon: {{ $record->returnReceipt->borrower_confirmed_at?->format('d M Y H:i') ?? 'Belum konfirmasi' }}</p>
                             <p class="text-xs text-gray-500">Pengelola: {{ $record->returnReceipt->manager_confirmed_at?->format('d M Y H:i') ?? 'Belum konfirmasi' }}</p>
                         </div>
