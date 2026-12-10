@@ -13,7 +13,7 @@
 php artisan invman:seed-full-demo
 ```
 
-Di production, operator harus mengonfirmasi backup, mengetik `TAMBAH-DATA-DEMO-KE-PRODUCTION`, dan memasukkan password contoh melalui prompt rahasia. Password minimal 16 karakter dan kombinasi huruf besar/kecil, angka, simbol; tidak ditulis ke .env atau argument shell.
+Di production, operator harus mengonfirmasi backup, mengetik `TAMBAH-DATA-DEMO-KE-PRODUCTION`, dan memasukkan password contoh melalui prompt rahasia. Password minimal 12 karakter dan kombinasi huruf besar/kecil, angka, simbol; tidak ditulis ke .env atau argument shell.
 
 **Jangan gunakan** `php artisan db:seed --class=InvManFullDemoSeeder --force` langsung pada production: akses tersebut ditolak. Perintah `php artisan db:seed` biasa tetap no-op pada production.
 

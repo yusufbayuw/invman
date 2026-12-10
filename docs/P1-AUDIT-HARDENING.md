@@ -12,7 +12,7 @@ This is an additive, fail-safe hardening of five audited production concerns.
 - New `users.is_enabled` column defaults to true, preserving access for every existing account.
 - `users.active_status` is Chatify presence; it remains untouched.
 - Admin users can deactivate another account from the Users resource. Revoked sessions are logged out on the next web request; disabled accounts cannot sign in again via Filament.
-- Provisioning, UserResource and EditProfile enforce the same minimum 16-character mixed-case numeric/symbol password.
+- Provisioning, UserResource and EditProfile enforce the same minimum 12-character mixed-case numeric/symbol password.
 - Verify `/admin/login`, existing sessions, and internal messages after migration.
 
 ## Checkout compatibility

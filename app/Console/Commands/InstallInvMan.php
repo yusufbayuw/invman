@@ -94,7 +94,7 @@ final class InstallInvMan extends Command
         $email = $mode === 'demo' ? 'admin@invman.invalid' : (string) $this->ask('Email administrator');
         $password = $this->secret($mode === 'demo'
             ? 'Sandi semua akun demo (minimal 6 karakter)'
-            : 'Sandi administrator (minimal 16 karakter, huruf besar/kecil, angka, simbol)');
+            : 'Sandi administrator (minimal 12 karakter, huruf besar/kecil, angka, simbol)');
         $confirmation = $this->secret('Konfirmasi sandi');
 
         if (! is_string($password) || $password !== $confirmation) {

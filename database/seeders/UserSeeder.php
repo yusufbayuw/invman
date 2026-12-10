@@ -7,7 +7,7 @@ use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Validation\Rules\Password;
+use App\Support\AccountPasswordPolicy;
 
 class UserSeeder extends Seeder
 {
@@ -25,7 +25,7 @@ class UserSeeder extends Seeder
 
         $password = config('security.seed_demo_password');
         Validator::make(['password' => $password], [
-            'password' => ['required', 'string', Password::min(16)->mixedCase()->numbers()->symbols()],
+            'password' => ['required', 'string', AccountPasswordPolicy::rule()],
         ])->validate();
 
         $this->createAccount('admin', 'Administrator', config('role.admin'), $password);

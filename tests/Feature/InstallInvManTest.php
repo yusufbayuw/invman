@@ -17,7 +17,7 @@ class InstallInvManTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const PASSWORD = 'InstallDemo!2026#Secure';
+    private const PASSWORD = 'QaFixture!42';
 
     private const DEMO_FIXTURE = 'qatest';
 
@@ -35,7 +35,7 @@ class InstallInvManTest extends TestCase
             ->expectsChoice('Pilih jenis instalasi', $mode, ['production', 'clean', 'demo'])
             ->expectsQuestion('Username administrator', 'owner')
             ->expectsQuestion('Email administrator', 'owner@example.org')
-            ->expectsQuestion('Sandi administrator (minimal 16 karakter, huruf besar/kecil, angka, simbol)', self::PASSWORD)
+            ->expectsQuestion('Sandi administrator (minimal 12 karakter, huruf besar/kecil, angka, simbol)', self::PASSWORD)
             ->expectsQuestion('Konfirmasi sandi', self::PASSWORD)
             ->expectsConfirmation('Jalankan migrasi dan instalasi '.$mode.' pada database di atas?', 'yes');
     }
@@ -114,7 +114,7 @@ class InstallInvManTest extends TestCase
                 ->expectsChoice('Pilih jenis instalasi', $mode, ['production', 'clean', 'demo'])
                 ->expectsQuestion('Username administrator', 'owner')
                 ->expectsQuestion('Email administrator', 'owner@example.org')
-                ->expectsQuestion('Sandi administrator (minimal 16 karakter, huruf besar/kecil, angka, simbol)', self::DEMO_FIXTURE)
+                ->expectsQuestion('Sandi administrator (minimal 12 karakter, huruf besar/kecil, angka, simbol)', self::DEMO_FIXTURE)
                 ->expectsQuestion('Konfirmasi sandi', self::DEMO_FIXTURE)
                 ->assertFailed();
             $this->assertDatabaseCount('users', 0);
