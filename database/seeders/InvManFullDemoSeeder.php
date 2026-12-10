@@ -27,7 +27,7 @@ use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Validation\Rules\Password;
+use App\Support\AccountPasswordPolicy;
 use RuntimeException;
 use Spatie\Permission\Models\Role;
 
@@ -49,7 +49,7 @@ class InvManFullDemoSeeder extends Seeder
 
         $password = config('security.seed_demo_password');
         Validator::make(['password' => $password], [
-            'password' => ['required', 'string', Password::min(16)->mixedCase()->numbers()->symbols()],
+            'password' => ['required', 'string', AccountPasswordPolicy::rule()],
         ])->validate();
 
         // No global role/permission sync in production. Operator provisions roles normally.

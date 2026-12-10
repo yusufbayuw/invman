@@ -17,7 +17,9 @@ class InstallInvManTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const PASSWORD = 'InstallDemo!2026#Secure';
+    private const PASSWORD = 'QaFixture!42';
+
+    private const DEMO_FIXTURE = 'qatest';
 
     protected function setUp(): void
     {
@@ -33,7 +35,7 @@ class InstallInvManTest extends TestCase
             ->expectsChoice('Pilih jenis instalasi', $mode, ['production', 'clean', 'demo'])
             ->expectsQuestion('Username administrator', 'owner')
             ->expectsQuestion('Email administrator', 'owner@example.org')
-            ->expectsQuestion('Sandi administrator (minimal 16 karakter, huruf besar/kecil, angka, simbol)', self::PASSWORD)
+            ->expectsQuestion('Sandi administrator (minimal 12 karakter, huruf besar/kecil, angka, simbol)', self::PASSWORD)
             ->expectsQuestion('Konfirmasi sandi', self::PASSWORD)
             ->expectsConfirmation('Jalankan migrasi dan instalasi '.$mode.' pada database di atas?', 'yes');
     }
@@ -72,8 +74,8 @@ class InstallInvManTest extends TestCase
         $this->artisan('invman:install')
             ->expectsChoice('Pilih jenis instalasi', 'demo', ['production', 'clean', 'demo'])
             ->expectsConfirmation('Database demo terisolasi dan tidak digunakan oleh pengguna production?', 'yes')
-            ->expectsQuestion('Sandi semua akun demo (minimal 16 karakter, huruf besar/kecil, angka, simbol)', self::PASSWORD)
-            ->expectsQuestion('Konfirmasi sandi', self::PASSWORD)
+            ->expectsQuestion('Sandi semua akun demo (minimal 6 karakter)', self::DEMO_FIXTURE)
+            ->expectsQuestion('Konfirmasi sandi', self::DEMO_FIXTURE)
             ->expectsConfirmation('Jalankan migrasi dan instalasi demo pada database di atas?', 'yes')
             ->assertSuccessful();
         $this->assertSame(5, G001M001Unit::count());
@@ -82,11 +84,41 @@ class InstallInvManTest extends TestCase
         $this->assertSame(9, Ticket::query()->where('source_key', 'like', 'invman:org-demo:v4:%')->count());
         $this->assertSame(1, WorkOrderWorkflow::query()->where('status', 'published')->count());
         foreach (User::all() as $user) {
-            $this->assertTrue(Hash::check(self::PASSWORD, $user->password), $user->username);
+            $this->assertTrue(Hash::check(self::DEMO_FIXTURE, $user->password), $user->username);
             $this->assertFalse(Hash::check('password', $user->password));
         }
         $this->assertFalse(config('security.seed_demo_users'));
         $this->assertNull(config('security.seed_demo_password'));
+    }
+
+    public function test_demo_rejects_fixture_shorter_than_six_characters(): void
+    {
+        $short = substr(self::DEMO_FIXTURE, 0, 5);
+        $this->artisan('invman:install')
+            ->expectsChoice('Pilih jenis instalasi', 'demo', ['production', 'clean', 'demo'])
+            ->expectsConfirmation('Database demo terisolasi dan tidak digunakan oleh pengguna production?', 'yes')
+            ->expectsQuestion('Sandi semua akun demo (minimal 6 karakter)', $short)
+            ->expectsQuestion('Konfirmasi sandi', $short)
+            ->assertFailed();
+        $this->assertDatabaseCount('users', 0);
+    }
+
+    public function test_real_install_profiles_retain_strong_password_validation(): void
+    {
+        foreach (['clean', 'production'] as $mode) {
+            if ($mode === 'production') {
+                $this->app->instance('env', 'production');
+                config()->set(['app.env' => 'production', 'app.debug' => false, 'app.url' => 'https://localhost', 'session.secure' => true, 'session.http_only' => true, 'session.same_site' => 'lax', 'security.trusted_proxies' => '', 'loans.allow_legacy_direct_checkout' => false]);
+            }
+            $this->artisan('invman:install')
+                ->expectsChoice('Pilih jenis instalasi', $mode, ['production', 'clean', 'demo'])
+                ->expectsQuestion('Username administrator', 'owner')
+                ->expectsQuestion('Email administrator', 'owner@example.org')
+                ->expectsQuestion('Sandi administrator (minimal 12 karakter, huruf besar/kecil, angka, simbol)', self::DEMO_FIXTURE)
+                ->expectsQuestion('Konfirmasi sandi', self::DEMO_FIXTURE)
+                ->assertFailed();
+            $this->assertDatabaseCount('users', 0);
+        }
     }
 
     public function test_installer_refuses_existing_master_data_even_without_users(): void

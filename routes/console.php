@@ -117,7 +117,7 @@ Artisan::command('invman:provision-admin {username} {email}', function (\App\Ser
         return Command::FAILURE;
     }
 
-    $password = $this->secret('Kata sandi baru (minimal 16 karakter, huruf besar/kecil, angka, simbol)');
+    $password = $this->secret('Kata sandi baru (minimal 12 karakter, huruf besar/kecil, angka, simbol)');
     $confirmation = $this->secret('Konfirmasi kata sandi');
 
     if (! is_string($password) || $password !== $confirmation) {
@@ -187,7 +187,7 @@ Artisan::command('invman:seed-full-demo {--include-privileged : Create global ad
         return Command::FAILURE;
     }
 
-    $password = $this->secret('Sandi kuat untuk akun demo baru (minimal 16 karakter, campuran huruf/angka/simbol)');
+    $password = $this->secret('Sandi kuat untuk akun demo baru (minimal 12 karakter, campuran huruf/angka/simbol)');
     $confirmation = $this->secret('Konfirmasi sandi');
     if (! is_string($password) || $password !== $confirmation) {
         $this->error('Konfirmasi sandi tidak cocok.');
@@ -197,10 +197,10 @@ Artisan::command('invman:seed-full-demo {--include-privileged : Create global ad
     try {
         \Illuminate\Support\Facades\Validator::make(['password' => $password], [
             'password' => ['required', 'string',
-                \Illuminate\Validation\Rules\Password::min(16)->mixedCase()->numbers()->symbols()],
+                \App\Support\AccountPasswordPolicy::rule()],
         ])->validate();
     } catch (\Illuminate\Validation\ValidationException $exception) {
-        $this->error('Sandi minimal 16 karakter, huruf besar/kecil, angka, dan simbol.');
+        $this->error('Sandi minimal 12 karakter, huruf besar/kecil, angka, dan simbol.');
         return Command::FAILURE;
     }
 

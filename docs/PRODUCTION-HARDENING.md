@@ -3,7 +3,7 @@
 ## Perubahan yang berlaku
 
 - `UserSeeder` **tidak lagi membuat atau memodifikasi akun di production**.
-- Di local/testing, user fixture hanya dibuat jika `SEED_DEMO_USERS=true` DAN `SEEDED_USER_PASSWORD` tersedia dengan minimal 16 karakter, huruf besar/kecil, angka dan simbol.
+- Di local/testing, user fixture hanya dibuat jika `SEED_DEMO_USERS=true` DAN `SEEDED_USER_PASSWORD` tersedia dengan minimal 12 karakter, huruf besar/kecil, angka dan simbol.
 - Mengulang seeder tidak mengganti password, nama, unit, maupun role akun yang sudah ada.
 - `AppServiceProvider` tidak lagi memanggil `Model::unguard()`; setiap model legacy kini punya perlindungan primary key pada mass assignment, sementara akun `User` mempertahankan whitelist `$fillable`.
 - Panel `/admin` hanya dapat diakses role admin/fasilitas/Sarpras atau pengelola aset yang ditugaskan.
@@ -19,7 +19,7 @@ Untuk database baru, siapkan konfigurasi database dan lisensi lalu jalankan:
 Pilih production. Installer menyiapkan migrasi, referensi dan admin pertama. Untuk admin tambahan pada instalasi existing, gunakan invman:provision-admin dengan username/email baru.
 
 Perintah provisioning **memerlukan terminal interaktif**, meminta password dan
-konfirmasi tanpa menampilkan ketikan. Password minimal 16 karakter dan harus
+konfirmasi tanpa menampilkan ketikan. Password minimal 12 karakter dan harus
 memuat huruf besar/kecil, angka, dan simbol.
 
 Perintah **menolak username/email yang sudah ada** dan tidak pernah me-reset

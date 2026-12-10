@@ -12,7 +12,7 @@ use App\Models\WorkOrderWorkflow;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Validation\Rules\Password;
+use App\Support\AccountPasswordPolicy;
 
 class WorkOrderDemoSeeder extends Seeder
 {
@@ -26,7 +26,7 @@ class WorkOrderDemoSeeder extends Seeder
 
         $password = config('security.seed_demo_password');
         Validator::make(['password' => $password], [
-            'password' => ['required', 'string', Password::min(16)->mixedCase()->numbers()->symbols()],
+            'password' => ['required', 'string', AccountPasswordPolicy::rule()],
         ])->validate();
 
         $this->call(WorkOrderJobTitleSeeder::class);

@@ -55,6 +55,11 @@ class AuditP1HardeningTest extends TestCase
     {
         $rule = AccountPasswordPolicy::rule();
         $this->assertTrue(Validator::make(['password' => 'weak'], ['password' => [$rule]])->fails());
+        $fixture = 'QaFixture!42';
+        $this->assertSame(12, strlen($fixture));
+        $this->assertFalse(Validator::make(['password' => $fixture], ['password' => [AccountPasswordPolicy::rule()]])->fails());
+        $this->assertTrue(Validator::make(['password' => substr($fixture, 1)], ['password' => [AccountPasswordPolicy::rule()]])->fails());
+        $this->assertTrue(Validator::make(['password' => strtolower($fixture)], ['password' => [AccountPasswordPolicy::rule()]])->fails());
         $this->assertFalse(Validator::make(
             ['password' => 'Strong!2026AccountPass'],
             ['password' => [AccountPasswordPolicy::rule()]],

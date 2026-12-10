@@ -84,7 +84,7 @@ php artisan serve
 
 Buka `/admin/login` pada host yang cocok dengan lisensi. `license:status` harus menunjukkan **VALID** agar aplikasi dapat digunakan. `.env.example` hanya **contoh**, bukan konfigurasi produksi; kredensial dan token di dalamnya tidak boleh dianggap sesuai untuk deployment baru.
 
-Installer interaktif menyediakan pilihan **production**, **clean**, atau **demo**. Installer membuat APP_KEY hanya jika kosong, menjalankan migrasi, menyiapkan storage link, dan menjalankan seeder sesuai pilihan. Sandi diminta tersembunyi dan harus kuat; mode demo memakai satu sandi pilihan operator untuk 14 akun. Tidak perlu menjalankan seeder satu per satu.
+Installer interaktif menyediakan pilihan **production**, **clean**, atau **demo**. Installer membuat APP_KEY hanya jika kosong, menjalankan migrasi, menyiapkan storage link, dan menjalankan seeder sesuai pilihan. Sandi diminta tersembunyi. Production dan clean wajib memakai sandi kuat minimal 12 karakter; demo memakai satu sandi pilihan operator minimal 6 karakter bebas untuk 14 akun, khusus local/testing terisolasi. Tidak perlu menjalankan seeder satu per satu.
 
 Installer menolak database berisi akun, master, atau data operasional. Siapkan database MySQL terlebih dahulu; file SQLite dapat dibuat otomatis. Detail: [Installer LIST](docs/INSTALLATION.md).
 
@@ -105,7 +105,7 @@ Installer menolak database berisi akun, master, atau data operasional. Siapkan d
 6. Build frontend dengan `npm ci && npm run build` di lingkungan build yang terkontrol, atau deploy hasil build yang cocok dengan commit tersebut. Pastikan `storage/` dan `bootstrap/cache/` dapat ditulis oleh pengguna proses aplikasi.
 7. Jalankan dan verifikasi **queue worker + scheduler** (di bawah), lalu uji alur peminjaman, QR, pengembalian, tiket, dan hak akses pada staging sebelum operasional penuh.
 
-`invman:provision-admin` **wajib dijalankan melalui terminal interaktif**. Password diminta secara tersembunyi, minimal 16 karakter dan kombinasi huruf besar/kecil, angka serta simbol; perintah tidak mencetak password dan tidak mereset akun yang sudah ada.
+`invman:provision-admin` **wajib dijalankan melalui terminal interaktif**. Password diminta secara tersembunyi, minimal 12 karakter dan kombinasi huruf besar/kecil, angka serta simbol; perintah tidak mencetak password dan tidak mereset akun yang sudah ada.
 
 > **Keamanan data:** `php artisan db:seed` default merupakan **no-op di production**. Jika perlu data referensi, jalankan *seeder yang telah ditinjau* secara eksplisit setelah backup; jangan mengisi data demo ke database aktif. **Jangan** gunakan `migrate:fresh`, `db:wipe`, atau seeder yang mengubah data operasional pada produksi.
 
