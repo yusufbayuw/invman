@@ -1,13 +1,13 @@
 # Demo matriks peran InvMan: TK, SD, SMP, SMA, Universitas
 
-**Instalasi baru yang direkomendasikan:** jalankan php artisan invman:install lalu pilih demo. Seluruh tiga seeder organisasi dan RoleSeeder dijalankan otomatis. Tidak perlu mengaktifkan SEED_DEMO_USERS di .env. Sandi demo ditentukan saat instalasi. Penjelasan seeder individual di bawah adalah referensi developer untuk QA terisolasi.
+**Instalasi baru yang direkomendasikan:** jalankan php artisan invman:install lalu pilih demo. Seluruh tiga seeder organisasi dan RoleSeeder dijalankan otomatis. Tidak perlu mengaktifkan SEED_DEMO_USERS di .env. Sandi demo ditentukan saat instalasi (minimal 6 karakter bebas). Penjelasan seeder individual di bawah adalah referensi developer untuk QA terisolasi.
 
 ## Tujuan dan cakupan
 
 Bertujuan mengeksplorasi alur lintas unit, jabatan dinamis Work Order, dan pengelola barang berbasis kelompok. **Bukan konfigurasi operasional final.**
 
 - Lima unit contoh terisolasi: `[DEMO-ORG] TK`, SD, SMP, SMA, Universitas.
-- **Akun `admin`** dengan password `password`, menggunakan **role existing `admin`** (super-admin Filament Shield) untuk mengakses seluruh menu dan kewenangan yang diizinkan sistem. Akun ini dibuat hanya untuk demo local/testing; tidak mengubah akun admin yang sudah ada.
+- **Akun `admin`** dengan sandi pilihan operator pada installer (fallback legacy untuk pemanggilan seeder langsung), menggunakan **role existing `admin`** (super-admin Filament Shield) untuk mengakses seluruh menu dan kewenangan yang diizinkan sistem. Akun ini dibuat hanya untuk demo local/testing; tidak mengubah akun admin yang sudah ada.
 - Lima akun `sarpras.tk`, `sarpras.sd`, `sarpras.smp`, `sarpras.sma`, dan `sarpras.univ` dengan role existing `sarpras`, masing-masing tepat satu unit.
 - Tiga akun `staf.fas`, `spv.fas`, dan `man.fas` dengan role existing `fasilitas` dan penugasan jabatan global.
 - Satu akun `teknisi` **tanpa role fasilitas global**, dengan jabatan Teknisi. Atasan langsung adalah Staf Fasilitas; staf merupakan lead tim lapangan `[DEMO-ORG] Tim Teknis Fasilitas`. Hierarki: Manager → Supervisor → Staf → Teknisi.
@@ -21,7 +21,7 @@ Bertujuan mengeksplorasi alur lintas unit, jabatan dinamis Work Order, dan penge
 
 ## Pengamanan
 
-**Gunakan hanya pada lingkungan local/testing terisolasi.** Seeder menolak production maupun staging dan mengharuskan `SEED_DEMO_USERS=true`. Semua akun menggunakan password demo yang sama, yaitu `password` (disimpan sebagai hash). Jangan menjalankan seeder di server yang dapat diakses publik, termasuk staging. Tidak ada perintah otomatis untuk membersihkan data atau mengubah data asli.
+**Gunakan hanya pada lingkungan local/testing terisolasi.** Seeder menolak production maupun staging dan mengharuskan `SEED_DEMO_USERS=true`. Semua akun menggunakan sandi demo yang sama (disimpan sebagai hash). Installer meminta minimal 6 karakter bebas; pemanggilan seeder langsung memakai SEEDED_USER_PASSWORD jika tersedia, atau fallback legacy password. Jangan menjalankan seeder di server yang dapat diakses publik, termasuk staging. Tidak ada perintah otomatis untuk membersihkan data atau mengubah data asli.
 
 Khusus developer yang ingin menguji kelas seeder individual, jalankan dari root aplikasi setelah migrasi:
 
@@ -29,7 +29,7 @@ Khusus developer yang ingin menguji kelas seeder individual, jalankan dari root 
 # .env pada lingkungan LOCAL atau TESTING terisolasi saja:
 # APP_ENV=local (atau testing)
 # SEED_DEMO_USERS=true
-# Password tetap untuk seluruh akun demo: password
+# Fallback legacy jika SEEDED_USER_PASSWORD tidak diatur: password
 
 php artisan db:seed --class=RoleSeeder
 php artisan db:seed --class=InvManRoleMatrixDemoSeeder

@@ -93,7 +93,7 @@ final class InstallInvMan extends Command
         $username = $mode === 'demo' ? 'admin' : (string) $this->ask('Username administrator', 'admin');
         $email = $mode === 'demo' ? 'admin@invman.invalid' : (string) $this->ask('Email administrator');
         $password = $this->secret($mode === 'demo'
-            ? 'Sandi semua akun demo (minimal 16 karakter, huruf besar/kecil, angka, simbol)'
+            ? 'Sandi semua akun demo (minimal 6 karakter)'
             : 'Sandi administrator (minimal 16 karakter, huruf besar/kecil, angka, simbol)');
         $confirmation = $this->secret('Konfirmasi sandi');
 
@@ -106,7 +106,7 @@ final class InstallInvMan extends Command
         $validator = Validator::make(compact('username', 'email', 'password'), [
             'username' => ['required', 'string', 'min:3', 'max:100', 'regex:/^[A-Za-z0-9._-]+$/'],
             'email' => ['required', 'email', 'max:255'],
-            'password' => ['required', 'string', AccountPasswordPolicy::rule()],
+            'password' => ['required', 'string', $mode === 'demo' ? 'min:6' : AccountPasswordPolicy::rule()],
         ]);
         if ($validator->fails()) {
             foreach ($validator->errors()->all() as $message) {

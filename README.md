@@ -84,7 +84,7 @@ php artisan serve
 
 Buka `/admin/login` pada host yang cocok dengan lisensi. `license:status` harus menunjukkan **VALID** agar aplikasi dapat digunakan. `.env.example` hanya **contoh**, bukan konfigurasi produksi; kredensial dan token di dalamnya tidak boleh dianggap sesuai untuk deployment baru.
 
-Installer interaktif menyediakan pilihan **production**, **clean**, atau **demo**. Installer membuat APP_KEY hanya jika kosong, menjalankan migrasi, menyiapkan storage link, dan menjalankan seeder sesuai pilihan. Sandi diminta tersembunyi dan harus kuat; mode demo memakai satu sandi pilihan operator untuk 14 akun. Tidak perlu menjalankan seeder satu per satu.
+Installer interaktif menyediakan pilihan **production**, **clean**, atau **demo**. Installer membuat APP_KEY hanya jika kosong, menjalankan migrasi, menyiapkan storage link, dan menjalankan seeder sesuai pilihan. Sandi diminta tersembunyi. Production dan clean wajib memakai sandi kuat minimal 16 karakter; demo memakai satu sandi pilihan operator minimal 6 karakter bebas untuk 14 akun, khusus local/testing terisolasi. Tidak perlu menjalankan seeder satu per satu.
 
 Installer menolak database berisi akun, master, atau data operasional. Siapkan database MySQL terlebih dahulu; file SQLite dapat dibuat otomatis. Detail: [Installer LIST](docs/INSTALLATION.md).
 

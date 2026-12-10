@@ -22,9 +22,10 @@ password/akun demo. Installer tidak mengubah APP_ENV untuk meloloskan pilihan.
 
 Username/email admin diminta pada production/clean. Pada demo, akun admin memakai
 username admin; daftar akun lain muncul setelah instalasi. Password diminta
-tersembunyi, dikonfirmasi dan divalidasi minimal 16 karakter (huruf besar/kecil,
-angka, simbol). Tidak dicetak atau ditulis ke .env. Seluruh akun demo menggunakan
-password yang Anda pilih, bukan password bawaan lama.
+tersembunyi dan dikonfirmasi. Production/clean wajib minimal 16 karakter dengan
+huruf besar/kecil, angka dan simbol. Mode demo (local/testing terisolasi saja)
+minimal 6 karakter bebas, tanpa syarat kombinasi karakter. Sandi tidak dicetak
+atau ditulis ke .env. Semua akun demo menggunakan sandi yang Anda pilih.
 
 Installer memeriksa database dan lisensi sebelum menulis data, membuat APP_KEY
 hanya jika kosong, memigrasikan schema, menyiapkan storage link bila belum ada,
