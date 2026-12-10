@@ -158,7 +158,7 @@ async function check(id, user, mobile, fn) {
         await dialog.waitFor({ state: 'hidden' });
         await page.waitForFunction(() => [...document.querySelectorAll('input[id$=".label"]')].map(input => input.value).join('|')
             === 'Persetujuan Supervisor|Persetujuan Manajer');
-        for (const flag of ['material_procurement_v4', 'cash_settlement_v4', 'execution_qc_v4', 'budget_backlog_v4']) {
+        for (const flag of ['require_initial_assessment', 'material_procurement_v4', 'cash_settlement_v4', 'execution_qc_v4', 'budget_backlog_v4']) {
             assert.equal(await page.locator('button[role="switch"][id="data.' + flag + '"]').getAttribute('aria-checked'), 'true');
         }
         await page.screenshot({ path: path.join(out, 'essential-preset.png') });

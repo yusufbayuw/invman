@@ -118,6 +118,7 @@ class WorkOrderConfigurationTest extends TestCase
             ->assertFormSet([
                 'g001_m001_unit_id' => $unit->id,
                 'assign_job_title_id' => $staff,
+                'require_initial_assessment' => true,
                 'close_job_title_id' => $staff,
                 'material_procurement_v4' => true,
                 'cash_settlement_v4' => true,
@@ -128,6 +129,7 @@ class WorkOrderConfigurationTest extends TestCase
         $component->call('create')->assertHasNoFormErrors();
         $workflow = WorkOrderWorkflow::query()->sole();
         $this->assertSame('draft', $workflow->status);
+        $this->assertTrue($workflow->require_initial_assessment);
         $this->assertSame([$supervisor, $manager], array_column($workflow->steps, 'job_title_id'));
         $this->assertSame(0, WorkOrderAssignment::query()->count());
 
