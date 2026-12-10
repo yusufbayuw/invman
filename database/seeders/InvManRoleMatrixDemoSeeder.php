@@ -159,7 +159,7 @@ class InvManRoleMatrixDemoSeeder extends Seeder
         }, 3);
 
         $this->command?->info('Demo organisasi: 5 unit, 13 akun, 3 pengelola, 70 barang, 95 satuan, 30 relasi, 5 draf, 5 workflow DRAFT.');
-        $this->command?->warn('Password demo adalah password untuk seluruh akun. Jangan jalankan di server publik. Role fasilitas bersifat GLOBAL.');
+        $this->command?->warn('Akun demo memakai sandi yang dikonfigurasi (fallback legacy: password). Jangan jalankan di server publik. Role fasilitas bersifat GLOBAL.');
     }
 
     private function management(string $label): G002M003ItemManagement
@@ -203,7 +203,7 @@ class InvManRoleMatrixDemoSeeder extends Seeder
             'email' => $email,
             'name' => self::PREFIX.' '.$label,
             'g001_m001_unit_id' => $unit?->id,
-            'password' => Hash::make(self::DEMO_PASSWORD),
+            'password' => Hash::make(config('security.seed_demo_password') ?: self::DEMO_PASSWORD),
             'email_verified_at' => now(),
             'is_enabled' => true,
         ]);

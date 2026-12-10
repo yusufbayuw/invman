@@ -341,7 +341,7 @@ class InvManAdvancedScenarioSeeder extends Seeder
         $user = User::query()->create([
             'username' => 'qc.fas', 'email' => 'qc.fas@invman.invalid', 'name' => self::PREFIX.' Pemeriksa Material',
             'g001_m001_unit_id' => $unit->id, 'email_verified_at' => now(), 'is_enabled' => true,
-            'password' => Hash::make('password'),
+            'password' => Hash::make(config('security.seed_demo_password') ?: 'password'),
         ]);
         WorkOrderAssignment::query()->create([
             'user_id' => $user->id, 'work_order_job_title_id' => $title,
