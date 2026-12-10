@@ -64,7 +64,6 @@ git clone https://github.com/yusufbayuw/invman.git
 cd invman
 composer install
 cp .env.example .env
-php artisan key:generate
 ```
 
 Edit `.env` sebelum migrasi, minimal:
@@ -77,18 +76,17 @@ Edit `.env` sebelum migrasi, minimal:
 Lanjutkan:
 
 ```bash
-php artisan migrate
-# Opsional hanya di database pengembangan baru:
-php artisan db:seed
 npm ci
 npm run build
-php artisan license:status
+php artisan invman:install
 php artisan serve
 ```
 
 Buka `/admin/login` pada host yang cocok dengan lisensi. `license:status` harus menunjukkan **VALID** agar aplikasi dapat digunakan. `.env.example` hanya **contoh**, bukan konfigurasi produksi; kredensial dan token di dalamnya tidak boleh dianggap sesuai untuk deployment baru.
 
-**Akun awal tidak disediakan otomatis.** Seeder pengguna demo hanya membuat fixture pada lingkungan nonproduksi apabila `SEED_DEMO_USERS=true` **dan** `SEEDED_USER_PASSWORD` memenuhi kebijakan sandi kuat. Jangan mengandalkan username/password bawaan dari panduan lama. Untuk membuat administrator, ikuti bagian berikut.
+Installer interaktif menyediakan pilihan **production**, **clean**, atau **demo**. Installer membuat APP_KEY hanya jika kosong, menjalankan migrasi, menyiapkan storage link, dan menjalankan seeder sesuai pilihan. Sandi diminta tersembunyi dan harus kuat; mode demo memakai satu sandi pilihan operator untuk 14 akun. Tidak perlu menjalankan seeder satu per satu.
+
+Installer menolak database berisi akun, master, atau data operasional. Siapkan database MySQL terlebih dahulu; file SQLite dapat dibuat otomatis. Detail: [Installer LIST](docs/INSTALLATION.md).
 
 ## Konfigurasi awal produksi
 
@@ -100,11 +98,8 @@ Buka `/admin/login` pada host yang cocok dengan lisensi. `license:status` harus 
 
    ```bash
    composer install --no-dev --prefer-dist --optimize-autoloader --no-interaction
-   php artisan migrate --force
-   php artisan db:seed --class=RoleSeeder --force
-   php artisan invman:provision-admin admin admin@example.org
-   php artisan license:status
-   php artisan invman:security-audit
+   php artisan invman:install
+   # Pilih production
    ```
 
 6. Build frontend dengan `npm ci && npm run build` di lingkungan build yang terkontrol, atau deploy hasil build yang cocok dengan commit tersebut. Pastikan `storage/` dan `bootstrap/cache/` dapat ditulis oleh pengguna proses aplikasi.

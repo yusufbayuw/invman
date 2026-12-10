@@ -1,6 +1,6 @@
 # Demo matriks peran InvMan: TK, SD, SMP, SMA, Universitas
 
-Seeder khusus: `InvManRoleMatrixDemoSeeder` (TIDAK dimasukkan ke `DatabaseSeeder`).
+**Instalasi baru yang direkomendasikan:** jalankan php artisan invman:install lalu pilih demo. Seluruh tiga seeder organisasi dan RoleSeeder dijalankan otomatis. Tidak perlu mengaktifkan SEED_DEMO_USERS di .env. Sandi demo ditentukan saat instalasi. Penjelasan seeder individual di bawah adalah referensi developer untuk QA terisolasi.
 
 ## Tujuan dan cakupan
 
@@ -23,7 +23,7 @@ Bertujuan mengeksplorasi alur lintas unit, jabatan dinamis Work Order, dan penge
 
 **Gunakan hanya pada lingkungan local/testing terisolasi.** Seeder menolak production maupun staging dan mengharuskan `SEED_DEMO_USERS=true`. Semua akun menggunakan password demo yang sama, yaitu `password` (disimpan sebagai hash). Jangan menjalankan seeder di server yang dapat diakses publik, termasuk staging. Tidak ada perintah otomatis untuk membersihkan data atau mengubah data asli.
 
-Jalankan dari root aplikasi **setelah migration dan RoleSeeder**:
+Khusus developer yang ingin menguji kelas seeder individual, jalankan dari root aplikasi setelah migrasi:
 
 ```bash
 # .env pada lingkungan LOCAL atau TESTING terisolasi saja:
@@ -40,9 +40,9 @@ Username dibuat singkat agar mudah login untuk UAT lokal. Password `password` **
 
 **Perhatian:** akun `admin` menggunakan role super-admin yang memiliki kewenangan lintas modul; password `password` tidak boleh digunakan di production atau sistem yang dapat diakses publik. Bila username `admin` telah dimiliki akun asli, seeder berhenti dan tidak mengubah sandi/role akun tersebut. Semua pengguna dengan role existing `fasilitas` saat ini memiliki akses fasilitas global melalui `User::isFacility()`. Jabatan `Staf Fasilitas`, `Supervisor Fasilitas`, dan `Manager Fasilitas` membedakan Work Order, **bukan** memisahkan akses ke seluruh modul. Jika diperlukan hierarki RBAC ketat, lakukan redesign policy + test terpisah. Jangan menganggap role `fasilitas` saat ini least-privilege.
 
-## Skenario operasional tambahan (opt-in)
+## Skenario operasional tambahan (otomatis pada mode demo installer)
 
-Seeder `InvManBusinessScenarioSeeder` adalah pendamping `InvManRoleMatrixDemoSeeder`, dan tidak berjalan otomatis. Setelah seeder utama:
+Seeder `InvManBusinessScenarioSeeder` adalah pendamping `InvManRoleMatrixDemoSeeder`, dan berjalan otomatis melalui installer. Untuk pengujian kelas individual, setelah seeder utama:
 
 ```bash
 php artisan db:seed --class=InvManBusinessScenarioSeeder
@@ -59,9 +59,9 @@ Selain tujuh tiket skenario manual, pengembalian rusak menghasilkan tiket otomat
 
 Seeder pendamping hanya dapat dijalankan di local/testing terisolasi (`SEED_DEMO_USERS=true`). Transaksi terkirim memicu hold dan notifikasi aplikasi sebagaimana proses normal. Menjalankannya di production tidak diizinkan karena risiko transaksi demo dan akun berkredensial publik; untuk UAT dengan konfigurasi production, gunakan salinan database terisolasi tanpa data pengguna asli.
 
-## Skenario Maintenance V4 (opsional, database lokal saja)
+## Skenario Maintenance V4 (otomatis pada mode demo installer)
 
-Setelah tiga perintah seeding di atas, jalankan:
+Installer menjalankan tahap ini otomatis. Untuk pengujian kelas individual:
 
 ```bash
 php artisan db:seed --class=InvManAdvancedScenarioSeeder
@@ -71,7 +71,7 @@ php artisan test --filter=InvManAdvancedScenarioSeederTest
 Seeder ini mensyaratkan PHP GD untuk membuat lampiran simulasi PNG. Tidak diikutsertakan pada DatabaseSeeder maupun seeder Full Demo yang dapat diotorisasi untuk production. Tetap membutuhkan local/testing terisolasi, semua modul terkait aktif, dan SEED_DEMO_USERS=true.
 
 - Publikasikan **hanya** workflow SD demo versi 2 dengan pengadaan, kas, QC hasil, dan backlog RKA V4; lima draft lama dan snapshot tiket lama dipertahankan. Jika workflow SD sudah diubah operator, seeder menolak menimpanya.
-- Akun tambahan **qc.fas** (password demo: password) adalah pemeriksa penerimaan material terpisah dari penerima barang, dengan penugasan jabatan Staf Fasilitas scoped SD, tanpa role fasilitas global.
+- Akun tambahan **qc.fas** (mengikuti sandi seluruh akun demo) adalah pemeriksa penerimaan material terpisah dari penerima barang, dengan penugasan jabatan Staf Fasilitas scoped SD, tanpa role fasilitas global.
 - Sembilan tiket baru memakai ruang demo yang terpisah: vendor menunggu supervisor, hybrid menunggu manager, stok tersedia sedang dikerjakan, pembelian menunggu manajer, uang muka menunggu penerimaan teknisi, hasil menunggu QC staf, pembelian dengan kas lunas dan pengerjaan ulang QC, penggantian aset dengan usulan RKA terbuka, dan hasil sementara dengan backlog RKA serta safety hold tetap aktif.
 - Semua transisi melalui service aplikasi dan menyimpan histori asli dari skenario simulasi. Lampiran nota/hasil bertanda jelas DEMO - BUKAN BUKTI OPERASIONAL, tersimpan melalui mekanisme private existing.
 - Pemanggilan ulang tidak mengulang keputusan, mengubah password, membuat lampiran duplikat, atau mereset tiket yang sudah dikerjakan pengguna.

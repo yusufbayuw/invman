@@ -12,12 +12,11 @@
 
 ## Membuat admin pertama pada production
 
-Lakukan **setelah** koneksi database, `APP_KEY`, migrasi, dan RoleSeeder siap:
+Untuk database baru, siapkan konfigurasi database dan lisensi lalu jalankan:
 
-```bash
-php artisan db:seed --class=RoleSeeder --force
-php artisan invman:provision-admin admin admin@example.org
-```
+    php artisan invman:install
+
+Pilih production. Installer menyiapkan migrasi, referensi dan admin pertama. Untuk admin tambahan pada instalasi existing, gunakan invman:provision-admin dengan username/email baru.
 
 Perintah provisioning **memerlukan terminal interaktif**, meminta password dan
 konfirmasi tanpa menampilkan ketikan. Password minimal 16 karakter dan harus
