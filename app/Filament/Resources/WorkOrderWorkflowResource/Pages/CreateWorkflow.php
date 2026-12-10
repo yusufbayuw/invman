@@ -49,6 +49,7 @@ class CreateWorkflow extends CreateRecord
 
                     $this->form->fill(array_replace($this->data ?? [], [
                         'assign_job_title_id' => $staff,
+                        'require_initial_assessment' => true,
                         'close_job_title_id' => $staff,
                         'purchase_supervisor_title_id' => $supervisor,
                         'purchase_manager_title_id' => $manager,

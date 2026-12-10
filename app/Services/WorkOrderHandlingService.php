@@ -103,6 +103,7 @@ final class WorkOrderHandlingService
     ): bool
     {
         if (! app(ModuleManager::class)->enabled('work_orders') || ! $ticket->usesAdvancedWorkflow()
+            || ! app(WorkOrderWorkflowService::class)->initialAssessmentReady($ticket)
             || $ticket->status !== 'open' || ! $ticket->maintenance || $ticket->maintenance->approved_at
             || $ticket->handlingPlan?->acknowledged_at
             || $steps->where('checkpoint', 'start')->contains('status', 'approved')) {

@@ -100,6 +100,10 @@ final class WorkOrderWorkflowService
                 throw ValidationException::withMessages(['workflow' => 'Draft sudah usang atau versi cakupan ini telah dipublikasikan.']);
             }
             $steps = $this->validateSteps($locked->steps ?? []);
+            if ($locked->require_initial_assessment && ! $locked->assign_job_title_id) {
+                throw ValidationException::withMessages(['assign_job_title_id' => 'Penilaian awal wajib memerlukan jabatan penugasan yang aktif.']);
+            }
+
             $procurementTitles = $locked->procurementTitles();
             if ($locked->budget_backlog_v4 && ! $locked->execution_qc_v4) {
                 throw ValidationException::withMessages(['workflow' => 'Backlog RKA V4 memerlukan pemeriksaan hasil V4.']);
@@ -244,7 +248,7 @@ final class WorkOrderWorkflowService
         if (! app(ModuleManager::class)->enabled('work_orders') || ! $user->is_enabled || $approval->status !== 'pending' || $approval->superseded_at) {
             return false;
         }
-        if ($approval->checkpoint === 'start' && ! $this->startDecisionReady($approval->ticket)) {
+        if ($approval->checkpoint === 'start' && ! $this->startStepReady($approval)) {
             return false;
         }
         if ($approval->checkpoint === 'final'
@@ -292,7 +296,7 @@ final class WorkOrderWorkflowService
             return false;
         }
         $ticket = $approval->ticket;
-        if (($approval->checkpoint === 'start' && ! $this->startDecisionReady($ticket))
+        if (($approval->checkpoint === 'start' && ! $this->startStepReady($approval))
             || ($approval->checkpoint === 'final'
                 && ! (($this->repairFinalReady($ticket))
                     || $this->nonRepairFinalReady($ticket)))) {
@@ -310,9 +314,21 @@ final class WorkOrderWorkflowService
             && (! $ticket->executionQcEnabled() || $ticket->maintenance->execution_acknowledged_at);
     }
 
+    private function startStepReady(WorkOrderApproval $approval): bool
+    {
+        $ticket = $approval->ticket;
+        if (! $this->startDecisionReady($ticket)) {
+            return false;
+        }
+        $estimates = app(WorkOrderEstimateService::class);
+
+        return ! $this->requiresInitialAssessment($ticket) || ! $estimates->requiresEstimate($approval)
+            || $estimates->current($ticket, revision: $approval->revision) !== null;
+    }
+
     private function startDecisionReady(Ticket $ticket): bool
     {
-        return $ticket->status === 'open' && ($ticket->handlingPlan?->decision !== 'defer'
+        return $this->initialPlanReady($ticket) && $ticket->status === 'open' && ($ticket->handlingPlan?->decision !== 'defer'
             || ! $ticket->workOrderRevisions()->where('target', 'plan')->exists());
     }
 
@@ -420,17 +436,13 @@ final class WorkOrderWorkflowService
 
     public function assertReady(Ticket $ticket, string $checkpoint): void
     {
-        if ($checkpoint === 'start' && $ticket->procurement_workflow_id !== null) {
-            $titles = $this->procurementStartTitles($ticket);
-            $steps = $ticket->workOrderApprovals()->where('checkpoint', 'start')->where('resolver', 'job_title')
-                ->where('work_order_workflow_id', $ticket->procurement_workflow_id)
-                ->whereIn('job_title_id', $titles)->orderBy('sequence')->lockForUpdate()->get();
-            if ($titles === [] || $steps->pluck('job_title_id')->map(fn ($id) => (int) $id)->all() !== $titles
-                || $steps->contains(fn (WorkOrderApproval $step): bool => $step->status !== 'approved' || ! $step->decided_by)
-                || $steps[0]->decided_by === $steps[1]->decided_by) {
-                throw ValidationException::withMessages(['approval' =>
-                    'Penugasan V4 memerlukan persetujuan awal dari supervisor dan manajer yang berbeda.']);
-            }
+        if ($checkpoint === 'start' && ! $this->initialPlanReady($ticket)) {
+            throw ValidationException::withMessages(['approval' => 'Lengkapi penerimaan, penilaian awal dan keputusan penanganan sebelum penugasan.']);
+        }
+
+        if ($checkpoint === 'start' && ! $this->procurementStartReady($ticket, lock: true)) {
+            throw ValidationException::withMessages(['approval' =>
+                'Penugasan V4 memerlukan persetujuan awal dari supervisor dan manajer yang berbeda.']);
         }
 
         if ($ticket->workOrderApprovals()->where('checkpoint', $checkpoint)->where('status', 'rejected')->exists()
@@ -693,6 +705,51 @@ final class WorkOrderWorkflowService
         sort($ids);
 
         return hash('sha256', json_encode($ids));
+    }
+
+    /** Optional stages are defined by the immutable workflow version attached to this ticket. */
+    public function requiresInitialAssessment(Ticket $ticket): bool
+    {
+        return $ticket->usesAdvancedWorkflow() && (bool) $this->ticketWorkflow($ticket)?->require_initial_assessment;
+    }
+
+    public function initialAssessmentReady(Ticket $ticket): bool
+    {
+        return ! $this->requiresInitialAssessment($ticket)
+            || ($ticket->workOrderIntake()->exists() && $ticket->workOrderAssessments()->exists());
+    }
+
+    public function initialPlanReady(Ticket $ticket): bool
+    {
+        return $this->initialAssessmentReady($ticket)
+            && (! $this->requiresInitialAssessment($ticket) || $ticket->handlingPlan()->exists());
+    }
+
+    public function checkpointReady(Ticket $ticket, string $checkpoint): bool
+    {
+        if ($checkpoint === 'start' && (! $this->initialPlanReady($ticket) || ! $this->procurementStartReady($ticket))) {
+            return false;
+        }
+
+        return ! $ticket->workOrderApprovals()->where('checkpoint', $checkpoint)
+            ->whereIn('status', ['pending', 'rejected'])->exists();
+    }
+
+    private function procurementStartReady(Ticket $ticket, bool $lock = false): bool
+    {
+        if ($ticket->procurement_workflow_id === null) {
+            return true;
+        }
+
+        $titles = $this->procurementStartTitles($ticket);
+        $steps = $ticket->workOrderApprovals()->where('checkpoint', 'start')->where('resolver', 'job_title')
+            ->where('work_order_workflow_id', $ticket->procurement_workflow_id)
+            ->whereIn('job_title_id', $titles)->orderBy('sequence')
+            ->when($lock, fn ($query) => $query->lockForUpdate())->get();
+
+        return $titles !== [] && $steps->pluck('job_title_id')->map(fn ($id) => (int) $id)->all() === $titles
+            && ! $steps->contains(fn (WorkOrderApproval $step): bool => $step->status !== 'approved' || ! $step->decided_by)
+            && $steps[0]->decided_by !== $steps[1]->decided_by;
     }
 
     public function configuredDispositionAuthority(Ticket $ticket): bool
