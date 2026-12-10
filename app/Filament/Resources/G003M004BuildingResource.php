@@ -39,6 +39,11 @@ class G003M004BuildingResource extends Resource
                         \Filament\Infolists\Components\TextEntry::make('location')
                             ->label('Lokasi')
                             ->size('md'),
+                        \Filament\Infolists\Components\TextEntry::make('photo')
+                            ->label('Foto bangunan')
+                            ->formatStateUsing(fn (): string => 'Lihat file')
+                            ->url(fn ($record): ?string => filled($record->photo) ? route('files.record', ['kind' => 'building', 'id' => $record->id]) : null)
+                            ->placeholder('-'),
                     ]),
                     \Filament\Infolists\Components\Section::make([
                         \Filament\Infolists\Components\TextEntry::make('created_at')
@@ -63,6 +68,7 @@ class G003M004BuildingResource extends Resource
                     ->columnSpanFull(),
                 Forms\Components\FileUpload::make('photo')
                     ->directory('building-photos')
+                    ->hintAction(\App\Filament\Support\RecordFilePreview::hint('building', 'photo'))
                     ->label('Foto Bangunan')
                     ->image()
                     ->columnSpanFull(),

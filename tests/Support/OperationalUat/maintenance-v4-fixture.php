@@ -103,6 +103,12 @@ if ($mode === 'prepare') {
         ]);
     };
     $repair = $open('Synthetic V4 repair');
+    $viewerPath = 'tickets/attachments/qa-conversation-'.Str::uuid().'.png';
+    $viewerImage = \Illuminate\Http\UploadedFile::fake()->image('qa-conversation.png', 36, 36);
+    $assert(\Illuminate\Support\Facades\Storage::disk('local')->put($viewerPath, $viewerImage->getContent()), 'Cannot write synthetic comment attachment.');
+    $viewerComment = app(TicketService::class)->comment($repair, $users['reporter'], 'Synthetic compact conversation preview.');
+    app(TicketService::class)->attach($repair, $users['reporter'], [$viewerPath], $viewerComment);
+
     $handling->recordPlan($repair, $users['staff'], 'repair', 'internal', null, null, 'Synthetic internal repair selected.', 0);
     foreach (['supervisor', 'manager'] as $role) {
         $w->decide($w->next($repair->fresh(), 'start'), $users[$role], true, 'Synthetic start approval.');

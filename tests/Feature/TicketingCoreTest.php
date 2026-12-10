@@ -276,7 +276,7 @@ class TicketingCoreTest extends TestCase
         $this->actingAs($outsider)->get($attachment->download_url)->assertNotFound();
     }
 
-    public function test_comment_images_render_through_authorized_native_filament_entries(): void
+    public function test_comment_images_link_to_authorized_compact_conversation(): void
     {
         [$reporter, $manager, $outsider, , $room] = $this->context();
         Storage::fake('local');
@@ -293,8 +293,26 @@ class TicketingCoreTest extends TestCase
 
         Livewire::actingAs($reporter)->test(ViewTicket::class, ['record' => $ticket->id])
             ->assertSee('Foto unit AC yang rusak')
-            ->assertSee('Foto / dokumen komentar')
+            ->assertSee('data-ticket-conversation', false)
+            ->assertSee('Lampiran')
+            ->assertSee($attachment->preview_url, false)
             ->assertSee('kerusakan.png');
+
+        $html = Livewire::actingAs($reporter)->test(ViewTicket::class, ['record' => $ticket->id])->html();
+        $doc = new \DOMDocument;
+        @$doc->loadHTML('<?xml encoding="UTF-8">'.$html);
+        $xpath = new \DOMXPath($doc);
+        $rows = $xpath->query('//*[@data-ticket-comment]');
+        $this->assertCount(1, $rows);
+        $row = $rows->item(0);
+        $this->assertSame($reporter->name.':', $xpath->query('.//strong', $row)->item(0)->textContent);
+        $this->assertStringContainsString('Foto unit AC yang rusak', $row->textContent);
+        $this->assertStringContainsString('('.$comment->created_at->format('d M Y H:i').')', $row->textContent);
+        $link = $xpath->query('.//a', $row)->item(0);
+        $this->assertSame('Lampiran', trim($link->textContent));
+        $this->assertSame($attachment->preview_url, $link->getAttribute('href'));
+        $this->assertCount(0, $xpath->query('.//img', $row));
+
 
         $url = route('tickets.attachment', ['attachment' => $attachment->id]);
         $preview = $this->get($url)->assertOk()
@@ -378,6 +396,15 @@ class TicketingCoreTest extends TestCase
             ->assertSee('diagnosis.pdf')
             ->assertSee('Hanya untuk tim');
         $this->actingAs($reporter)->get($url)->assertNotFound();
+        $public = app(TicketService::class)->comment($ticket, $reporter, '<b>Contoh pesan</b>', false);
+        $component = Livewire::actingAs($reporter)->test(ViewTicket::class, ['record' => $ticket->id]);
+        $doc = new \DOMDocument;
+        @$doc->loadHTML('<?xml encoding="UTF-8">'.$component->html());
+        $xpath = new \DOMXPath($doc);
+        $rows = $xpath->query('//*[@data-ticket-comment]');
+        $this->assertCount(1, $rows);
+        $this->assertStringContainsString($public->body, $rows->item(0)->textContent);
+        $this->assertCount(0, $xpath->query('.//a | .//b', $rows->item(0)));
         Livewire::actingAs($reporter)->test(ViewTicket::class, ['record' => $ticket->id])
             ->assertDontSee('diagnosis.pdf')
             ->assertDontSee('Hanya untuk tim');

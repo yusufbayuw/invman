@@ -39,6 +39,11 @@ class G003M005FloorResource extends Resource
                         \Filament\Infolists\Components\TextEntry::make('name')
                             ->label('Nama Lantai')
                             ->size('md'),
+                        \Filament\Infolists\Components\TextEntry::make('map')
+                            ->label('Denah lantai')
+                            ->formatStateUsing(fn (): string => 'Lihat file')
+                            ->url(fn ($record): ?string => filled($record->map) ? route('files.record', ['kind' => 'floor', 'id' => $record->id]) : null)
+                            ->placeholder('-'),
                     ]),
                     \Filament\Infolists\Components\Section::make([
                         \Filament\Infolists\Components\TextEntry::make('created_at')
@@ -63,6 +68,7 @@ class G003M005FloorResource extends Resource
                     ->label('Nama Lantai'),
                 Forms\Components\FileUpload::make('map')
                     ->directory('floor-maps')
+                    ->hintAction(\App\Filament\Support\RecordFilePreview::hint('floor', 'map'))
                     ->label('Denah Lantai')
                     ->image(),
             ]);

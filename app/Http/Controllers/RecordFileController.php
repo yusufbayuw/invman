@@ -64,7 +64,7 @@ class RecordFileController extends Controller
             'item-history' => [Resources\G007M013ItemHistoryResource::class, 'photo', 'item-history/', false],
             'room-history' => [Resources\G007M014RoomHistoryResource::class, 'photo', 'room-history/', false],
             'vehicle-history' => [Resources\G007M021VehicleHistoryResource::class, 'photo', 'vehicle-history/', false],
-            'item-checklist' => [Resources\G009M022ItemInstanceChecklistResource::class, 'photo', 'item-checklists/', false],
+            'item-checklist' => [Resources\G009M022ItemInstanceChecklistResource::class, 'photo', 'item-checklists/', true],
             'room-checklist' => [Resources\G009M023RoomChecklistResource::class, 'photo', 'room-checklists/', false],
             'vehicle-checklist' => [Resources\G009M024VehicleChecklistResource::class, 'photo', 'vehicle-checklists/', false],
         ];
@@ -95,7 +95,7 @@ class RecordFileController extends Controller
         abort_unless($path && ! str_contains($path, '..') && ! str_contains($path, '\\')
             && preg_match('~^[A-Za-z0-9_./ -]+$~D', $path)
             && (str_starts_with($path, $prefix) || ($rootLegacy
-                && preg_match('~^(?:[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-[0-9a-f-]{27})\.[A-Za-z0-9]+$~iD', $path))), 404);
+                && preg_match('~^(?:[0-9A-HJKMNP-TV-Z]{26}|[A-Za-z0-9]{40}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.[A-Za-z0-9]+$~iD', $path))), 404);
 
         // Only these existing local filesystem disks are supported. Never
         // expose an arbitrary remote URL, symlink escape, or storage path.
