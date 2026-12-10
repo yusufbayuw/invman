@@ -600,6 +600,7 @@ class WorkOrderRevisionTest extends TestCase
         $inbox = Livewire::test(PendapatTeknis::class)
             ->assertCanSeeTableRecords([$first])
             ->assertCanNotSeeTableRecords([$secondRequest])
+            ->callTableAction('exportScopedTable')->assertFileDownloaded('pendapat-teknis.xlsx')
             ->callTableAction('respond', $first->id, [
                 'answer' => 'Perlu inspeksi nondestruktif pada ketiga sambungan.',
                 'evidence_reference' => 'Catatan lapangan referensi B-12.',

@@ -29,20 +29,40 @@ class ResourceDataExchange
 
     public function canUseImport(string $resource): bool
     {
-        if (! $this->supportsImport($resource)) {
+        $actor = auth()->user();
+        if (! $actor?->is_enabled || ! $resource::canViewAny() || ! $this->supportsImport($resource)) {
             return false;
         }
-        if ($resource === \App\Filament\Resources\G004M008ActivityResource::class) {
-            return app(\App\Services\ModuleManager::class)->anyLoanTypeEnabled();
+        if (is_subclass_of($resource, \App\Filament\Support\ModuleResource::class) && ! $resource::moduleEnabled()) {
+            return false;
+        }
+        if ($resource::getModel() === Role::class && ! $actor->isAdmin()) {
+            return false;
+        }
+        if ($resource === \App\Filament\Resources\G004M008ActivityResource::class
+            && ! ($actor->isFacility() || $actor->isSarpras())) {
+            return false;
+        }
+        if ($resource::canCreate()) {
+            return true;
+        }
+        if ($resource::getModel() === M\Ticket::class) {
+            return false; // ticket import is create-only
         }
 
-        return ! is_subclass_of($resource, \App\Filament\Support\ModuleResource::class)
-            || $resource::moduleEnabled();
+        // Edit-only permissions remain useful; check actual scoped records.
+        foreach ($resource::getEloquentQuery()->reorder()->lazyById(200) as $record) {
+            if ($resource::canEdit($record)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function download(string $resource, bool $template = false, ?Builder $query = null): StreamedResponse
     {
-        abort_unless(auth()->check() && $resource::canViewAny(), 403);
+        abort_unless(auth()->user()?->is_enabled && $resource::canViewAny(), 403);
         abort_if($template && ! $this->canUseImport($resource), 403);
         $model = $resource::getModel();
         $columns = ['id', ...$this->schema->columns($model), ...($template ? [] : $this->schema->readOnlyColumns($model))];
@@ -61,6 +81,17 @@ class ResourceDataExchange
 
     private function exportRows(string $resource, Builder $query, array $columns): \Generator
     {
+        $relations = match ($resource::getModel()) {
+            M\G002M007Item::class => ['unit', 'item_management', 'item_type', 'room'],
+            M\G002M015ItemInstance::class => ['unit', 'item.item_management', 'room'],
+            M\G003M006Room::class => ['unit', 'item_management', 'floor'],
+            M\G008M017Vehicle::class => ['unit', 'item_management'],
+            M\User::class => ['unit'],
+            M\G004M008Activity::class => ['unit', 'user'],
+            M\Ticket::class => ['unit', 'category', 'visibleAssets'],
+            default => [],
+        };
+        $query->with($relations);
         foreach ($query->reorder()->lazyById(200) as $record) {
             if (! $resource::canView($record)) {
                 continue;
@@ -72,7 +103,8 @@ class ResourceDataExchange
 
     public function downloadNeeds(Builder $query): StreamedResponse
     {
-        abort_unless(PeminjamanSaya::canAccess(), 403);
+        abort_unless(auth()->user()?->is_enabled && PeminjamanSaya::canAccess(), 403);
+        $query = PeminjamanSaya::exportScope()->whereIn('id', (clone $query)->reorder()->select('id'));
         $columns = ['type', 'need_name', 'activity_id', 'activity_name', 'activity_status', 'unit_name', 'start_time', 'end_time', 'returned_at', 'status', 'receipt_number'];
         $rows = (function () use ($query, $columns): \Generator {
             foreach ((clone $query)->whereIn('type', array_keys(app(\App\Services\ModuleManager::class)->loanTypeOptions()))->reorder()->cursor() as $record) {
@@ -95,6 +127,11 @@ class ResourceDataExchange
             return $record->permissions()->pluck('name')->all();
         }
         if ($record instanceof M\G004M008Activity) {
+            $actor = auth()->user();
+            $full = $actor && ($actor->isFacility() || $actor->belongsToUnit($record->g001_m001_unit_id));
+            if (in_array($column, ['description', 'notes', 'loan_event_id', 'related_activity_id', 'borrower_id', 'user_id'], true) && ! $full) {
+                return null;
+            }
             if ($column === 'related_activity_id') {
                 return $record->visibleGroupParent?->getKey();
             }
@@ -102,11 +139,39 @@ class ResourceDataExchange
                 return $record->user_id;
             }
             if ($column === 'needs') {
-                return array_merge(
-                    $record->item_reservation->map(fn ($r) => ['type' => 'item', 'item_id' => $r->g002_m007_item_id, 'quantity' => $r->quantity])->all(),
-                    $record->room_reservation->map(fn ($r) => ['type' => 'room', 'room_id' => $r->g003_m006_room_id])->all(),
-                    $record->vehicle_reservation->map(fn ($r) => ['type' => 'vehicle', 'vehicle_id' => $r->g008_m017_vehicle_id])->all(),
-                );
+                $visibility = app(\App\Services\LoanVisibility::class);
+                $needs = [];
+                foreach (['item' => 'g002_m007_item_id', 'room' => 'g003_m006_room_id', 'vehicle' => 'g008_m017_vehicle_id'] as $type => $key) {
+                    $relation = $record->{$type.'_reservation'}()->getQuery();
+                    $rows = $full ? $relation : $visibility->reservations($relation, $actor, $type);
+                    foreach ($rows->get() as $reservation) {
+                        $need = ['type' => $type, $type.'_id' => $reservation->{$key}];
+                        if ($type === 'item') {
+                            $need['quantity'] = $reservation->quantity;
+                        }
+                        $needs[] = $need;
+                    }
+                }
+
+                return $needs;
+            }
+        }
+        // Friendly read-only labels supplement, never replace, the import IDs.
+        if ($column === 'unit_name' && method_exists($record, 'unit')) {
+            return $record->unit?->name;
+        }
+        if ($column === 'borrower_name' && $record instanceof M\G004M008Activity) {
+            $actor = auth()->user();
+
+            return $actor && ($actor->isFacility() || $actor->belongsToUnit($record->g001_m001_unit_id)) ? $record->user?->name : null;
+        }
+        if ($column === 'management_name') {
+            return $record instanceof M\G002M015ItemInstance ? $record->item?->item_management?->name
+                : (method_exists($record, 'item_management') ? $record->item_management?->name : null);
+        }
+        foreach (['item_name' => 'item', 'item_type_name' => 'item_type', 'room_name' => 'room', 'floor_name' => 'floor', 'category_name' => 'category'] as $label => $relation) {
+            if ($column === $label && method_exists($record, $relation)) {
+                return $record->{$relation}?->name;
             }
         }
         if ($column === 'roles' && $record instanceof M\User) {

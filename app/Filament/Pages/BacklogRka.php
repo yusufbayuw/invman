@@ -71,7 +71,7 @@ class BacklogRka extends Page implements HasTable
                 Tables\Filters\Filter::make('overdue')->label('Lewat batas tinjauan')
                     ->query(fn ($query) => $query->whereIn('status', ['open', 'submitted', 'review_required'])->whereDate('due_on', '<', today())),
             ])->headerActions([
-                Tables\Actions\Action::make('export_rka')->label('Ekspor Rekomendasi RKA (CSV)')->icon('heroicon-o-arrow-down-tray')
+                Tables\Actions\Action::make('export_rka')->label('Ekspor Rekomendasi RKA (.xlsx)')->icon('heroicon-o-arrow-down-tray')
                     ->form([
                         Forms\Components\Select::make('year')->label('Tahun usulan')->required()
                             ->options(fn () => app(WorkOrderBacklogService::class)->query(auth()->user())

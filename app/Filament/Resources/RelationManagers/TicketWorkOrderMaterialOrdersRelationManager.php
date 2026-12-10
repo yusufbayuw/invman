@@ -175,7 +175,7 @@ class TicketWorkOrderMaterialOrdersRelationManager extends RelationManager
             Tables\Columns\TextColumn::make('vendor_name')->label('Pemasok')->placeholder('-'),
             Tables\Columns\TextColumn::make('order_reference')->label('Referensi')->placeholder('-'),
             Tables\Columns\TextColumn::make('receipts_count')->counts('receipts')->label('Kiriman'),
-        ])->actions([
+        ])->headerActions([\App\Filament\Actions\ScopedTableExport::action()])->actions([
             Tables\Actions\Action::make('approve_purchase')->label('Setujui')
                 ->icon('heroicon-o-check')->color('success')
                 ->visible(fn (WorkOrderMaterialOrder $record): bool => ! $this->v4() && $this->mayManage()
@@ -285,6 +285,34 @@ class TicketWorkOrderMaterialOrdersRelationManager extends RelationManager
                                 $decision->decided_at->format('Y-m-d H:i:s T').' · '.$decision->reason)->implode("\n"))
                         ->implode("\n\n"),
                 ]),
+            Tables\Actions\Action::make('export_procurement_detail')->label('Ekspor Rincian Pengadaan & QC')->icon('heroicon-o-arrow-down-tray')
+                ->authorize(fn (): bool => static::canViewForRecord($this->getOwnerRecord(), $this->getPageClass()))
+                ->action(function (WorkOrderMaterialOrder $record) {
+                    abort_unless(static::canViewForRecord($this->getOwnerRecord(), $this->getPageClass()), 403);
+                    $rows = [];
+                    if ($this->v4() && app(WorkOrderMaterialsService::class)->mayViewProcurementFinance($this->getOwnerRecord(), auth()->user())) {
+                        foreach ($record->revisions()->with('decisions')->orderBy('version')->get() as $revision) {
+                            $rows[] = ['Revisi', $revision->version, $revision->quantity, $revision->unit, null,
+                                (int) $revision->estimate_idr, $revision->budget_reference, null, null, $revision->specification];
+                            foreach ($revision->decisions->sortBy('id') as $decision) {
+                                $rows[] = ['Keputusan: '.$decision->stage, $revision->version, null, null, $decision->decision,
+                                    null, null, $decision->actor_id, $decision->decided_at->format('Y-m-d H:i:s'), $decision->reason];
+                            }
+                        }
+                    }
+                    // The receipt QC history is already visible to all readers of this relation.
+                    foreach ($record->receipts()->orderBy('id')->get() as $receipt) {
+                        $rows[] = ['Kiriman/QC', $receipt->id, $receipt->quantity, $record->line?->unit,
+                            $receipt->status, null, null, null, null,
+                            'Jumlah sesuai: '.($receipt->accepted_quantity ?? '-').'. '.($receipt->inspection_notes ?? 'Belum diperiksa')];
+                    }
+
+                    return app(\App\Services\DataExchange\XlsxDataFile::class)->download(
+                        'rincian-pengadaan-'.$record->id.'.xlsx',
+                        ['Jenis catatan', 'Versi/ID', 'Jumlah', 'Satuan', 'Status', 'Estimasi (Rp)', 'Referensi anggaran', 'ID pelaku', 'Waktu', 'Catatan'],
+                        $rows,
+                    );
+                }),
             Tables\Actions\ActionGroup::make([
                 Tables\Actions\Action::make('cash_advance')->label('Serahkan Uang Belanja')
                     ->icon('heroicon-o-banknotes')
@@ -387,6 +415,19 @@ class TicketWorkOrderMaterialOrdersRelationManager extends RelationManager
                             "\n".'Sisa '.$rp($b->outstanding).' · Menunggu penerimaan '.$rp($b->pendingAdvance).
                             ' · Nota tertunda '.$rp($b->pendingSpend).' · Pengembalian tertunda '.$rp($b->pendingReturn).
                             "\n\n".$history];
+                    }),
+                Tables\Actions\Action::make('export_cash')->label('Ekspor Riwayat Kas (.xlsx)')->icon('heroicon-o-arrow-down-tray')
+                    ->authorize(fn (WorkOrderMaterialOrder $record) => $this->mayReadCash($record))
+                    ->action(function (WorkOrderMaterialOrder $record) {
+                        abort_unless(static::canViewForRecord($this->getOwnerRecord(), $this->getPageClass())
+                            && $this->mayReadCash($record), 403);
+                        $entries = app(WorkOrderCashService::class)->entries($record, auth()->user());
+                        return app(\App\Services\DataExchange\XlsxDataFile::class)->download(
+                            'kas-material-'.$record->id.'.xlsx',
+                            ['ID', 'Jenis', 'Jumlah (Rp)', 'Referensi', 'Status', 'ID pemegang', 'Waktu dicatat', 'ID pemeriksa', 'Catatan pemeriksaan'],
+                            $entries->map(fn (WorkOrderCashEntry $entry) => [$entry->id, $entry->kind, $entry->amount, $entry->reference,
+                                $entry->status, $entry->custodian_id, $entry->recorded_at->format('Y-m-d H:i:s'), $entry->decided_by, $entry->decision_note]),
+                        );
                     }),
                 Tables\Actions\Action::make('cash_download_invoice')->label('Lihat Nota')
                     ->visible(fn (WorkOrderMaterialOrder $record) => $this->mayReadCash($record) && $this->cashOptions($record, ['spend']) !== [])

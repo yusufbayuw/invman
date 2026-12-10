@@ -38,6 +38,7 @@ class PengetahuanHasilPekerjaan extends Page implements HasTable
             ->with(['ticket:id,number', 'decisions.actor']))
             ->description('Hasil telah diverifikasi staf dan pelapor. Pencatatan diketahui bukan persetujuan pembelian, verifikasi fisik, atau penutupan administratif.')
             ->defaultSort('submitted_at')
+            ->headerActions([\App\Filament\Actions\ScopedTableExport::action()])
             ->columns([
                 Tables\Columns\TextColumn::make('ticket.number')->label('Work Order')->searchable(),
                 Tables\Columns\TextColumn::make('version')->label('Versi'),

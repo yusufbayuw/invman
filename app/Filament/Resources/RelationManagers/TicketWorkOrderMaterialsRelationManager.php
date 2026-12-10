@@ -115,6 +115,7 @@ class TicketWorkOrderMaterialsRelationManager extends RelationManager
             ? 'Tim mengonfirmasi pekerjaan tanpa material'
             : 'Belum ada catatan kebutuhan material')
         ->headerActions([
+                \App\Filament\Actions\ScopedTableExport::action(),
             Tables\Actions\Action::make('no_material')->label('Tidak Perlu Material')
                 ->visible(fn (): bool => $this->v4() && $this->mayManage() && ! $this->getOwnerRecord()->no_material_at
                     && ! $this->getOwnerRecord()->workOrderMaterials()->exists())

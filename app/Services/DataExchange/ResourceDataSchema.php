@@ -128,9 +128,13 @@ class ResourceDataSchema
     public function readOnlyColumns(string $model): array
     {
         return match ($model) {
-            M\G004M008Activity::class => ['status', 'g001_m001_unit_id', 'user_id'],
-            M\Ticket::class => ['number', 'status', 'reporter_id', 'g001_m001_unit_id'],
-            M\G002M007Item::class => ['available_quantity'],
+            M\G004M008Activity::class => ['status', 'g001_m001_unit_id', 'user_id', 'unit_name', 'borrower_name'],
+            M\Ticket::class => ['number', 'status', 'reporter_id', 'g001_m001_unit_id', 'unit_name', 'category_name'],
+            M\G002M007Item::class => ['available_quantity', 'unit_name', 'management_name', 'item_type_name', 'room_name'],
+            M\G002M015ItemInstance::class => ['unit_name', 'item_name', 'management_name', 'room_name'],
+            M\G003M006Room::class => ['unit_name', 'management_name', 'floor_name'],
+            M\G008M017Vehicle::class => ['unit_name', 'management_name'],
+            M\User::class => ['unit_name'],
             M\WorkOrderWorkflow::class => ['status', 'version'],
             default => [],
         };
