@@ -413,4 +413,106 @@ class ResourceDataExchangeTest extends TestCase
             }
         }
     }
+    public function test_demo_facility_and_management_roles_retain_scoped_inventory_import_and_export(): void
+    {
+        config()->set('security.seed_demo_users', true);
+        $this->seed(\Database\Seeders\InvManRoleMatrixDemoSeeder::class);
+        $exchange = app(ResourceDataExchange::class);
+        $schema = app(\App\Services\DataExchange\ResourceDataSchema::class);
+        foreach (['staf.fas', 'spv.fas', 'man.fas', 'it', 'perpus', 'sarpras.sd'] as $name) {
+            $actor = M\User::where('username', $name)->firstOrFail();
+            $this->actingAs($actor);
+            foreach ([R\G002M007ItemResource::class, R\G002M015ItemInstanceResource::class] as $resource) {
+                $this->assertTrue($exchange->canUseImport($resource), $name.' '.$resource);
+                $record = $resource::getEloquentQuery()->whereNotNull('code')->firstOrFail();
+                $this->assertTrue($resource::canCreate());
+                $this->assertTrue($resource::canEdit($record));
+                $newName = 'QA '.$name.' '.$record->id;
+                $this->assertSame(['created' => 0, 'updated' => 1], $this->runImport($resource, [['id' => $record->id, 'name' => $newName]], 'update'));
+                $columns = ['id', ...$schema->columns($resource::getModel()), ...$schema->readOnlyColumns($resource::getModel())];
+                $rows = app(\App\Services\DataExchange\XlsxDataFile::class)->readRows(
+                    $this->tempXlsx($this->download($resource, query: $resource::getEloquentQuery()->whereKey($record->id))), $columns,
+                );
+                $this->assertSame($newName, array_values($rows)[0]['name']);
+                $this->assertNotEmpty(array_values($rows)[0]['management_name']);
+            }
+        }
+        $it = M\User::where('username', 'it')->firstOrFail();
+        $perpus = M\User::where('username', 'perpus')->firstOrFail();
+        $this->actingAs($it);
+        $foreign = M\G002M007Item::whereIn('g002_m003_item_management_id', $perpus->itemManagements()->pluck('g002_m003_item_management.id'))->firstOrFail();
+        $this->assertFalse(R\G002M007ItemResource::getEloquentQuery()->whereKey($foreign->id)->exists());
+        $this->expectException(ValidationException::class);
+        $this->runImport(R\G002M007ItemResource::class, [['id' => $foreign->id, 'name' => 'Forbidden']], 'update');
+    }
+
+    public function test_mixed_activity_export_redacts_other_groups_and_hides_read_only_import(): void
+    {
+        config()->set('security.seed_demo_users', true);
+        $this->seed(\Database\Seeders\InvManRoleMatrixDemoSeeder::class);
+        $it = M\User::where('username', 'it')->firstOrFail();
+        $this->actingAs($it);
+        $exchange = app(ResourceDataExchange::class);
+        $schema = app(\App\Services\DataExchange\ResourceDataSchema::class);
+        $groups = $it->itemManagements()->pluck('g002_m003_item_management.id')->all();
+        $activity = R\G004M008ActivityResource::getEloquentQuery()->whereHas('item_reservation.item',
+            fn ($query) => $query->whereNotIn('g002_m003_item_management_id', $groups))->firstOrFail();
+        $activity->forceFill(['description' => 'PRIVATE FULL DESCRIPTION', 'notes' => 'PRIVATE FULL NOTES'])->save();
+        $this->assertFalse($exchange->canUseImport(R\G004M008ActivityResource::class));
+        $this->actingAs(M\User::where('username', 'admin')->firstOrFail());
+        $unrestricted = \App\Filament\Pages\PeminjamanSaya::exportScope()->where('activity_id', $activity->id);
+        $this->actingAs($it);
+        $response = $exchange->downloadNeeds($unrestricted);
+        ob_start();
+        try {
+            $response->sendContent();
+            $bytes = (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+        $needsRows = app(\App\Services\DataExchange\XlsxDataFile::class)->readRows($this->tempXlsx($bytes),
+            ['type', 'need_name', 'activity_id', 'activity_name', 'activity_status', 'unit_name', 'start_time', 'end_time', 'returned_at', 'status', 'receipt_number']);
+        $this->assertCount(1, $needsRows);
+
+        $columns = ['id', ...$schema->columns(M\G004M008Activity::class), ...$schema->readOnlyColumns(M\G004M008Activity::class)];
+        $row = array_values(app(\App\Services\DataExchange\XlsxDataFile::class)->readRows(
+            $this->tempXlsx($this->download(R\G004M008ActivityResource::class, query: M\G004M008Activity::whereKey($activity->id))), $columns,
+        ))[0];
+        $needs = json_decode($row['needs'], true);
+        $this->assertCount(1, $needs);
+        $this->assertContains(M\G002M007Item::findOrFail($needs[0]['item_id'])->g002_m003_item_management_id, $groups);
+        foreach (['description', 'notes', 'borrower_id', 'user_id', 'borrower_name'] as $column) {
+            $this->assertNull($row[$column], $column);
+        }
+        Livewire::test(R\G004M008ActivityResource\Pages\ListG004M008Activities::class)
+            ->assertTableActionVisible('exportData')->assertTableActionHidden('importData')->assertTableActionHidden('downloadTemplate');
+        $tech = M\User::where('username', 'teknisi')->firstOrFail();
+        $this->actingAs($tech);
+        $this->assertFalse($exchange->canUseImport(R\TicketResource::class));
+        Livewire::test(R\TicketResource\Pages\ListTickets::class)
+            ->assertTableActionVisible('exportData')->assertTableActionHidden('importData')->assertTableActionHidden('downloadTemplate');
+    }
+
+    public function test_asset_relation_import_uses_existing_parent_and_service_validation(): void
+    {
+        $unit = M\G001M001Unit::create(['name' => 'Unit relation']);
+        $group = M\G002M003ItemManagement::create(['name' => 'Group relation']);
+        $item = M\G002M007Item::create(['name' => 'Parent and child', 'quantity' => 3,
+            'g001_m001_unit_id' => $unit->id, 'g002_m003_item_management_id' => $group->id, 'is_borrowable' => false]);
+        [$parent, $child, $other] = $item->item_instance()->orderBy('id')->get()->all();
+        $manager = \App\Filament\Resources\G002M015ItemInstanceResource\RelationManagers\AssetRelationsRelationManager::class;
+        $page = R\G002M015ItemInstanceResource::getPages()['edit']->getPage();
+        $component = Livewire::test($manager, ['ownerRecord' => $parent, 'pageClass' => $page]);
+        $upload = fn (array $rows) => UploadedFile::fake()->createWithContent('relations.xlsx', $this->xlsxBytes(['id', 'child_instance_id', 'relation_type'], $rows));
+        $component->assertTableActionVisible('importData')
+            ->callTableAction('importData', data: ['file' => $upload([['', $child->id, 'contained']])])->assertNotified('Impor selesai');
+        $relation = $parent->childRelations()->sole();
+        $component->callTableAction('exportScopedTable')->assertFileDownloaded('export-relasi-aset.xlsx');
+        $component->callTableAction('importData', data: ['file' => $upload([[$relation->id, $child->id, 'component']])])->assertNotified('Impor selesai');
+        $this->assertSame('component', $parent->childRelations()->sole()->relation_type);
+        $component->callTableAction('importData', data: ['file' => $upload([['', $other->id, 'contained'], ['', $parent->id, 'contained']])])
+            ->assertNotified('Impor dibatalkan; tidak ada data yang disimpan');
+        $this->assertSame(1, $parent->childRelations()->count());
+    }
+
 }

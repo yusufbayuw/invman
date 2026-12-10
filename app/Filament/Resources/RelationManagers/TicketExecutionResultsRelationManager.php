@@ -48,7 +48,7 @@ class TicketExecutionResultsRelationManager extends RelationManager
                     return $stage ? WorkOrderExecutionService::STAGES[$stage]
                         : ($record->decisions->contains('decision', 'rejected') ? 'Dikembalikan' : 'Lengkap');
                 })->badge(),
-            ])->actions([
+            ])->headerActions([\App\Filament\Actions\ScopedTableExport::action()])->actions([
                 Tables\Actions\Action::make('result_history')->label('Rincian & Pemeriksaan')
                     ->icon('heroicon-o-clipboard-document-list')->modalSubmitAction(false)
                     ->fillForm(fn (WorkOrderExecutionResult $record) => [
@@ -64,6 +64,19 @@ class TicketExecutionResultsRelationManager extends RelationManager
                         Forms\Components\Textarea::make('material')->label('Snapshot pertanggungjawaban material')->rows(5)->disabled()->dehydrated(false),
                         Forms\Components\Textarea::make('decisions')->label('Riwayat pemeriksaan dan pengetahuan')->rows(8)->disabled()->dehydrated(false),
                     ]),
+                Tables\Actions\Action::make('export_qc')->label('Ekspor Rincian QC (.xlsx)')->icon('heroicon-o-arrow-down-tray')
+                    ->authorize(fn (): bool => static::canViewForRecord($this->getOwnerRecord(), $this->getPageClass()))
+                    ->action(function (WorkOrderExecutionResult $record) {
+                        abort_unless(static::canViewForRecord($this->getOwnerRecord(), $this->getPageClass()), 403);
+                        return app(\App\Services\DataExchange\XlsxDataFile::class)->download(
+                            'qc-hasil-'.$record->id.'.xlsx',
+                            ['Versi hasil', 'Tahap', 'Keputusan', 'Pemeriksa', 'Waktu', 'Catatan'],
+                            $record->decisions()->with('actor')->get()->map(fn ($decision) => [
+                                $record->version, WorkOrderExecutionService::STAGES[$decision->stage] ?? $decision->stage,
+                                $decision->decision, $decision->actor?->name, $decision->decided_at?->format('Y-m-d H:i:s'), $decision->notes,
+                            ]),
+                        );
+                    }),
                 Tables\Actions\Action::make('proof')->label('Lihat Bukti')->icon('heroicon-o-paper-clip')
                     ->form([
                         Forms\Components\Select::make('attachment')->label('Bukti hasil versi ini')->required()

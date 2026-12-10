@@ -389,6 +389,11 @@ class PeminjamanSaya extends Page implements HasTable
             ->all();
     }
 
+    public static function exportScope(): Builder
+    {
+        return static::baseQuery();
+    }
+
     private static function baseQuery(): Builder
     {
         return LoanRequestNeed::query()->fromSub(static::needsUnion(), 'loan_request_needs')

@@ -80,6 +80,23 @@ class ResourceRelationCoverageTest extends TestCase
                 }
                 $component = Livewire::test($managerClass, ['ownerRecord' => $owner, 'pageClass' => $pageClass])->assertOk();
                 $manager = $component->instance();
+                $component->assertTableActionExists('exportScopedTable');
+                // Exercise real workbook generation for non-empty relation tables.
+                if ($manager->getTable()->getQuery()->exists()) {
+                    if ($manager instanceof \App\Filament\Resources\G002M015ItemInstanceResource\RelationManagers\AssetRelationsRelationManager) {
+                        $component->callTableAction('exportScopedTable')->assertFileDownloaded();
+                    } else {
+                        $response = \App\Filament\Actions\ScopedTableExport::download($manager);
+                        ob_start();
+                        try {
+                            $response->sendContent();
+                            $this->assertSame("PK\x03\x04", substr((string) ob_get_contents(), 0, 4), $managerClass);
+                        } finally {
+                            ob_end_clean();
+                        }
+                    }
+                }
+
                 $this->assertNotEmpty($manager->getTable()->getColumns(), $managerClass);
                 if ($manager instanceof ResourceRelationManager || $manager instanceof ReadOnlyRelationManager) {
                     $form = $manager->form(Form::make($manager)->model($manager->getRelationship()->getRelated()));

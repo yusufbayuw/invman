@@ -25,7 +25,7 @@ class AssignmentHistoriesRelationManager extends RelationManager
                 Tables\Columns\TextColumn::make('created_at')->label('Waktu')->dateTime('d M Y H:i')->sortable(),
             ])
             ->defaultSort('created_at', 'desc')
-            ->headerActions([])
+            ->headerActions([\App\Filament\Actions\ScopedTableExport::action()])
             ->actions([])
             ->bulkActions([]);
     }

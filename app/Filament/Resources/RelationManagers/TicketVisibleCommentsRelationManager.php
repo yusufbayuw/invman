@@ -18,6 +18,7 @@ class TicketVisibleCommentsRelationManager extends ReadOnlyRelationManager
     public function table(Table $table): Table
     {
         return parent::table($table)->headerActions([
+                \App\Filament\Actions\ScopedTableExport::action(),
             Action::make('comment')->label('Tambah Komentar')
                 ->authorize(fn () => app(TicketVisibility::class)->canView(auth()->user(), $this->getOwnerRecord()))
                 ->form([

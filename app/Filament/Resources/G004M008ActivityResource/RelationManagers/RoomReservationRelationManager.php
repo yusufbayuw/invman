@@ -202,6 +202,7 @@ class RoomReservationRelationManager extends RelationManager
                 //
             ])
             ->headerActions([
+                \App\Filament\Actions\ScopedTableExport::action(),
                 Tables\Actions\CreateAction::make()
                     ->visible(fn () => Auth::user()?->isFacility()
                         && $this->ownerRecord->status === ReservationStatus::Draft->value),

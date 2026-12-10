@@ -36,6 +36,7 @@ class PendapatTeknis extends Page implements HasTable
         return $table->query(app(WorkOrderConsultationService::class)->inbox(auth()->user())
             ->withExists(['ticket as ticket_open' => fn ($ticket) => $ticket->where('status', 'open')]))
             ->defaultSort('due_at')
+            ->headerActions([\App\Filament\Actions\ScopedTableExport::action()])
             ->columns([
                 Tables\Columns\TextColumn::make('question')->label('Pertanyaan')->wrap(),
                 Tables\Columns\TextColumn::make('due_at')->label('Tenggat')->dateTime()->sortable(),

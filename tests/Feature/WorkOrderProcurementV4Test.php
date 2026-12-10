@@ -136,15 +136,36 @@ class WorkOrderProcurementV4Test extends TestCase
         ];
     }
 
-    private function rkaCsv(\App\Services\WorkOrderBacklogService $service, User $actor, int $year): string
+    private function rkaWorkbookText(\App\Services\WorkOrderBacklogService $service, User $actor, int $year): string
     {
+        $response = $service->export($actor, $year);
+        $this->assertSame(\App\Services\DataExchange\XlsxDataFile::MIME_TYPE, $response->headers->get('Content-Type'));
         ob_start();
         try {
-            $service->export($actor, $year)->sendContent();
-
-            return (string) ob_get_contents();
+            $response->sendContent();
+            $bytes = (string) ob_get_contents();
         } finally {
             ob_end_clean();
+        }
+        $path = tempnam(sys_get_temp_dir(), 'rka-export-test-');
+        file_put_contents($path, $bytes);
+        $reader = new \OpenSpout\Reader\XLSX\Reader;
+        try {
+            $reader->open($path);
+            $values = [];
+            foreach ($reader->getSheetIterator() as $sheet) {
+                foreach ($sheet->getRowIterator() as $row) {
+                    foreach ($row->getCells() as $cell) {
+                        $this->assertNotInstanceOf(\OpenSpout\Common\Entity\Cell\FormulaCell::class, $cell);
+                        $values[] = (string) $cell->getValue();
+                    }
+                }
+            }
+
+            return implode("\n", $values);
+        } finally {
+            $reader->close();
+            @unlink($path);
         }
     }
 
@@ -219,7 +240,7 @@ class WorkOrderProcurementV4Test extends TestCase
         $this->denied(fn () => $rka->transition($entry, $d['staff'], 1, 'submit', ['reference' => 'RKA-STALE', 'notes' => 'Versi form sudah berubah.']));
         $rka->transition($entry, $d['staff'], 2, 'submit', ['reference' => 'RKA-USUL-01', 'notes' => 'Usulan telah disampaikan secara manual.']);
         $entry = $entry->fresh();
-        $this->assertStringContainsString('RKA-USUL-01', $this->rkaCsv($rka, $d['manager'], $entry->target_year));
+        $this->assertStringContainsString('RKA-USUL-01', $this->rkaWorkbookText($rka, $d['manager'], $entry->target_year));
         $this->denied(fn () => $rka->transition($entry, $d['staff'], $entry->version, 'complete', [
             'reference' => 'BUKTI-01', 'notes' => 'Pemilik tidak boleh menyelesaikan sendiri.',
         ]));
@@ -229,7 +250,7 @@ class WorkOrderProcurementV4Test extends TestCase
         $this->assertSame('resolved', $entry->fresh()->status);
         $this->assertSame(4, $entry->events()->count());
         $this->assertNull($ticket->fresh()->maintenance->asset_released_at);
-        $this->assertStringNotContainsString('RKA-USUL-01', $this->rkaCsv($rka, $d['manager'], $entry->target_year));
+        $this->assertStringNotContainsString('RKA-USUL-01', $this->rkaWorkbookText($rka, $d['manager'], $entry->target_year));
         $this->denied(fn () => $entry->budgetReview->update(['notes' => 'Bukti diubah.']));
         $this->denied(fn () => $entry->fresh()->delete());
     }
@@ -247,7 +268,7 @@ class WorkOrderProcurementV4Test extends TestCase
             'availability' => 'unknown', 'available_idr' => null, 'reference' => null,
             'estimate_idr' => null, 'recommendation' => '=FORMULA_UJI tidak boleh dieksekusi sebagai rumus.',
         ]));
-        $this->assertStringContainsString("'=FORMULA_UJI", $this->rkaCsv($rka, $d['staff'], $entry->target_year));
+        $this->assertStringContainsString("'=FORMULA_UJI", $this->rkaWorkbookText($rka, $d['staff'], $entry->target_year));
         $rka->transition($entry, $d['staff'], 1, 'submit', ['reference' => 'USUL-TUNDA-01', 'notes' => 'Pengajuan telah disampaikan secara manual.']);
         $this->denied(fn () => $rka->transition($entry->fresh(), $d['staff'], 2, 'carry', [
             'target_year' => now()->year + 2, 'due_on' => now()->addDays(30)->toDateString(), 'notes' => 'Pengajuan harus direkonsiliasi terlebih dahulu.',
@@ -257,7 +278,7 @@ class WorkOrderProcurementV4Test extends TestCase
         $this->assertSame('review_required', $entry->status);
         $this->assertSame('USUL-TUNDA-01', $entry->external_reference);
         $this->assertSame('submitted', $entry->events()->where('version', 3)->firstOrFail()->before['status']);
-        $this->assertStringNotContainsString('USUL-TUNDA-01', $this->rkaCsv($rka, $d['staff'], $entry->target_year));
+        $this->assertStringNotContainsString('USUL-TUNDA-01', $this->rkaWorkbookText($rka, $d['staff'], $entry->target_year));
         $this->denied(fn () => $rka->record($ticket->fresh(), $d['staff'], $source['key'], 3, $this->rkaData()));
         $rka->transition($entry, $d['staff'], 3, 'withdraw', [
             'reference' => 'BA-TARIK-01', 'notes' => 'Pengajuan lama ditarik dari daftar RKA secara manual.',
@@ -400,6 +421,7 @@ class WorkOrderProcurementV4Test extends TestCase
         $this->assertContains('Ketahui Hasil Pekerjaan', array_column(app(\App\Filament\Widgets\DashboardShortcuts::class)->shortcuts(), 'label'));
         Livewire::test(\App\Filament\Pages\PengetahuanHasilPekerjaan::class)
             ->assertCanSeeTableRecords([$r3])
+            ->callTableAction('exportScopedTable')->assertFileDownloaded('pengetahuan-hasil-pekerjaan.xlsx')
             ->callTableAction('acknowledge', $r3->getKey(), ['notes' => 'Supervisor mengetahui hasil QC.'])
             ->assertHasNoTableActionErrors();
         $this->denied(fn () => $execution->decide($ticket, $d['supervisor'], $r3->id, 'manager', true, 'Tidak boleh merangkap dua tahap.'));
@@ -411,6 +433,9 @@ class WorkOrderProcurementV4Test extends TestCase
             ->assertHasNoTableActionErrors();
         $this->assertNotNull($ticket->fresh()->maintenance->execution_acknowledged_at);
         $this->assertSame(4, $r3->decisions()->count());
+        Livewire::actingAs($d['staff'])->test(\App\Filament\Resources\RelationManagers\TicketExecutionResultsRelationManager::class, $params)
+            ->callTableAction('export_qc', $r3->getKey())->assertFileDownloaded('qc-hasil-'.$r3->id.'.xlsx');
+
         $this->assertSame(3, $ticket->executionResults()->count());
         $this->assertSame('rejected', $r1->decisions()->where('stage', 'staff')->value('decision'));
         $this->assertSame('rejected', $r2->decisions()->where('stage', 'reporter')->value('decision'));
@@ -496,6 +521,10 @@ class WorkOrderProcurementV4Test extends TestCase
         $invoice = \Illuminate\Http\UploadedFile::fake()->image('nota.png');
         $expense = $cash->expense($order, $d['team'], $revision->id, $advance->id, 850000, 2, 'Toko Panel', 'INV-01', $invoice, (string) Str::uuid());
         $this->denied(fn () => $cash->summary($order, $d['reporter']));
+        Livewire::actingAs($d['staff'])->test(TicketWorkOrderMaterialOrdersRelationManager::class, $params)
+            ->callTableAction('export_cash', $order->getKey())->assertFileDownloaded('kas-material-'.$order->id.'.xlsx')
+            ->callTableAction('export_procurement_detail', $order->getKey())->assertFileDownloaded('rincian-pengadaan-'.$order->id.'.xlsx');
+
         $this->denied(fn () => $cash->download($order, $d['reporter'], $expense->id));
         $invoiceUrl = route('files.cash', ['order' => $order->id, 'entry' => $expense->id]);
         $this->actingAs($d['reporter'])->get($invoiceUrl)->assertNotFound();
@@ -582,6 +611,7 @@ class WorkOrderProcurementV4Test extends TestCase
         $links = collect(app(\App\Filament\Widgets\DashboardShortcuts::class)->shortcuts());
         $this->assertTrue($links->contains(fn ($link) => $link['label'] === 'Putuskan Pengadaan' && $link['url'] === PersetujuanPengadaan::getUrl()));
         Livewire::test(PersetujuanPengadaan::class)->assertCanSeeTableRecords([$order])
+            ->callTableAction('exportScopedTable')->assertFileDownloaded('persetujuan-pengadaan.xlsx')
             ->assertSee('RKA-26-001')->assertTableActionHidden('decide_manager', $order->getKey())
             ->callTableAction('decide_supervisor', $order->getKey(), ['decision' => 'approved', 'reason' => 'Kebutuhan dan spesifikasi sesuai.'])
             ->assertHasNoTableActionErrors();

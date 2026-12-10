@@ -88,6 +88,7 @@ class TugasTeknisi extends Page implements HasTable
             ->description('Tugas hanya dapat diproses oleh PIC yang ditunjuk. Klik Detail Tiket untuk percakapan dan bukti lengkap.')
             ->poll('30s')
             ->defaultSort('updated_at', 'desc')
+            ->headerActions([\App\Filament\Actions\ScopedTableExport::action()])
             ->columns([
                 Tables\Columns\TextColumn::make('number')->label('Tiket')
                     ->copyable()->searchable()

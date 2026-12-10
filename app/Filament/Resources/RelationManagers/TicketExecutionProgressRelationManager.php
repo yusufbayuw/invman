@@ -38,6 +38,6 @@ class TicketExecutionProgressRelationManager extends RelationManager
             Tables\Columns\TextColumn::make('notes')->label('Catatan')->wrap(),
             Tables\Columns\TextColumn::make('actor_id')->label('ID PIC'),
             Tables\Columns\TextColumn::make('recorded_at')->label('Waktu')->dateTime(),
-        ])->actions([])->bulkActions([]);
+        ])->headerActions([\App\Filament\Actions\ScopedTableExport::action()])->actions([])->bulkActions([]);
     }
 }

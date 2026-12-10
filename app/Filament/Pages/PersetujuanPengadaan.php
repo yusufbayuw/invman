@@ -35,6 +35,7 @@ class PersetujuanPengadaan extends Page implements HasTable
         return $table->query(app(WorkOrderMaterialsService::class)->procurementInbox(auth()->user())
             ->with(['ticket:id,number', 'currentRevision']))
             ->defaultSort('id')
+            ->headerActions([\App\Filament\Actions\ScopedTableExport::action()])
             ->columns([
                 Tables\Columns\TextColumn::make('ticket.number')->label('Tiket'),
                 Tables\Columns\TextColumn::make('id')->label('Permintaan'),

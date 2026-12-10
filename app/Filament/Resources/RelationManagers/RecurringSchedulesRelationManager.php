@@ -29,6 +29,7 @@ class RecurringSchedulesRelationManager extends RelationManager
     public function table(Table $table): Table
     {
         return RecurringAssetScheduleResource::table($table)->headerActions([
+                \App\Filament\Actions\ScopedTableExport::action(),
             Tables\Actions\CreateAction::make()->visible(fn () => $this->canCreate()),
         ])->actions([
             Tables\Actions\EditAction::make()->visible(fn () => $this->canManage()),

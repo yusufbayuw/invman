@@ -2,7 +2,6 @@
 
 namespace App\Filament\Pages;
 
-use AlperenErsoy\FilamentExport\Actions\FilamentExportHeaderAction;
 use App\Enums\ReservationStatus;
 use App\Filament\Resources\G004M008ActivityResource;
 use App\Models\G004M008Activity;
@@ -344,12 +343,7 @@ class RekapanPenggunaan extends Page implements HasTable
                 Group::make('start_time')->label('Tanggal penggunaan')->date()->collapsible(),
             ])
             ->headerActions([
-                FilamentExportHeaderAction::make('export')
-                    ->label('Ekspor Rekapan')
-                    ->icon('heroicon-o-arrow-down-tray')
-                    ->fileName('rekapan-penggunaan')
-                    ->defaultFormat('xlsx')
-                    ->disablePdf(),
+                \App\Filament\Actions\ScopedTableExport::action(),
             ])
             ->actions([
                 Tables\Actions\ViewAction::make()

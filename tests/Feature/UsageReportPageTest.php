@@ -27,7 +27,7 @@ class UsageReportPageTest extends TestCase
             ->assertOk()
             ->assertSee('Rekapan Penggunaan')
             ->assertSee('Detail Penggunaan')
-            ->assertSee('Ekspor Rekapan');
+            ->assertSee('Ekspor Excel (.xlsx)');
 
         $component = Livewire::actingAs($facility)
             ->test(RekapanPenggunaan::class)
@@ -38,7 +38,8 @@ class UsageReportPageTest extends TestCase
         $component
             ->filterTable('status', [ReservationStatus::Returned->value])
             ->assertCanSeeTableRecords([$ownActivity])
-            ->assertCanNotSeeTableRecords([$otherActivity]);
+            ->assertCanNotSeeTableRecords([$otherActivity])
+            ->callTableAction('exportScopedTable')->assertFileDownloaded('rekapan-penggunaan.xlsx');
 
         $this->assertSame('1', $component->instance()->getUsageStats()[0]['value']);
 

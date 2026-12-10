@@ -458,38 +458,27 @@ final class WorkOrderBacklogService
             abort(403);
         }
 
-        return response()->streamDownload(function () use ($actor, $year): void {
-            $file = fopen('php://output', 'w');
-            fwrite($file, "\xEF\xBB\xBF");
-            $columns = ['ID usulan', 'Work Order', 'Unit', 'Pengelola', 'Lokasi', 'Aset', 'Sumber', 'Versi sumber',
-                'Tahun anggaran diperiksa', 'Ketersediaan', 'Estimasi (Rp)', 'Tersedia (Rp)', 'Referensi anggaran',
-                'Tahun usulan', 'Risiko', 'Rekomendasi', 'PIC', 'Batas tinjauan', 'Status', 'Referensi pengajuan'];
-            fputcsv($file, $columns, ',', '"', '');
-            $this->query($actor)->where('target_year', $year)->whereIn('status', ['open', 'submitted'])
-                ->with(['ticket', 'owner', 'budgetReview'])->orderBy('id')->chunkById(100, function ($entries) use ($file): void {
-                    foreach ($entries as $entry) {
-                        $source = $this->source($entry->ticket);
-                        if (! $source || ! hash_equals($entry->source_key, $source['key'])) {
-                            continue;
-                        }
-                        $s = $entry->ticket_snapshot;
-                        $r = $entry->budgetReview;
-                        $row = [$entry->id, $s['number'], $s['unit'], $s['management'], $s['location'],
-                            implode('; ', array_map(fn ($a) => $a['type'].':'.$a['id'].' '.$a['name'], $s['assets'])),
-                            self::REASONS[$entry->source_reason] ?? $entry->source_reason, $entry->source_version,
-                            $r->budget_year, self::AVAILABILITY[$r->availability], $r->estimate_idr, $r->available_idr,
-                            $r->reference, $entry->target_year, self::RISKS[$entry->risk], $entry->recommendation,
-                            $entry->owner?->name, $entry->due_on->toDateString(), self::STATUSES[$entry->status], $entry->external_reference];
-                        fputcsv($file, array_map(static function ($value) {
-                            if (is_string($value) && preg_match('/^[\s\x{FEFF}]*[=+\-@]|^[\t\r\n]/u', $value)) {
-                                return "'".$value;
-                            }
+        $columns = ['ID usulan', 'Work Order', 'Unit', 'Pengelola', 'Lokasi', 'Aset', 'Sumber', 'Versi sumber',
+            'Tahun anggaran diperiksa', 'Ketersediaan', 'Estimasi (Rp)', 'Tersedia (Rp)', 'Referensi anggaran',
+            'Tahun usulan', 'Risiko', 'Rekomendasi', 'PIC', 'Batas tinjauan', 'Status', 'Referensi pengajuan'];
+        $rows = (function () use ($actor, $year): \Generator {
+            foreach ($this->query($actor)->where('target_year', $year)->whereIn('status', ['open', 'submitted'])
+                ->with(['ticket', 'owner', 'budgetReview'])->lazyById(100) as $entry) {
+                $source = $this->source($entry->ticket);
+                if (! $source || ! hash_equals($entry->source_key, $source['key'])) {
+                    continue;
+                }
+                $s = $entry->ticket_snapshot;
+                $r = $entry->budgetReview;
+                yield [$entry->id, $s['number'], $s['unit'], $s['management'], $s['location'],
+                    implode('; ', array_map(fn ($a) => $a['type'].':'.$a['id'].' '.$a['name'], $s['assets'])),
+                    self::REASONS[$entry->source_reason] ?? $entry->source_reason, $entry->source_version,
+                    $r->budget_year, self::AVAILABILITY[$r->availability], (int) $r->estimate_idr, $r->available_idr === null ? null : (int) $r->available_idr,
+                    $r->reference, $entry->target_year, self::RISKS[$entry->risk], $entry->recommendation,
+                    $entry->owner?->name, $entry->due_on->toDateString(), self::STATUSES[$entry->status], $entry->external_reference];
+            }
+        })();
 
-                            return $value;
-                        }, $row), ',', '"', '');
-                    }
-                });
-            fclose($file);
-        }, 'rekomendasi-rka-'.$year.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8', 'Cache-Control' => 'private, no-store']);
+        return app(\App\Services\DataExchange\XlsxDataFile::class)->download('rekomendasi-rka-'.$year.'.xlsx', $columns, $rows);
     }
 }

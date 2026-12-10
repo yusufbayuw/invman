@@ -390,14 +390,15 @@ async function headerModal(page, kind, label, fill) {
         }, 'Tindak Lanjut');
         assert.equal(state().backlog.status, 'submitted');
     });
-    await step(manager, 'V4-E-export', 'Authorized year-based browser CSV download', async () => {
+    await step(manager, 'V4-E-export', 'Authorized year-based browser XLSX download', async () => {
         await go(manager, fixture.urls.backlog);
-        const download = await modal(manager, manager, 'Ekspor Rekomendasi RKA (CSV)', d => choose(d, 'year', fixture.year + 2), null, true);
-        const file = path.join(out, 'V4-RKA-handoff.csv');
+        const download = await modal(manager, manager, 'Ekspor Rekomendasi RKA (.xlsx)', d => choose(d, 'year', fixture.year + 2), null, true);
+        const file = path.join(out, 'V4-RKA-handoff.xlsx');
         await download.saveAs(file);
-        const csv = await fs.readFile(file, 'utf8');
-        assert.ok(csv.includes('QA-RKA-HANDOFF') && csv.includes(fixture.replace.number));
-        assert.ok(!csv.includes(fixture.repair.number));
+        assert.ok(download.suggestedFilename().endsWith('.xlsx'));
+        const contents = execFileSync(process.env.UAT_PHP || 'php', ['-r', 'require $argv[1]; $reader = new \\OpenSpout\\Reader\\XLSX\\Reader; $reader->open($argv[2]); foreach ($reader->getSheetIterator() as $sheet) foreach ($sheet->getRowIterator() as $row) foreach ($row->getCells() as $cell) { if ($cell instanceof \\OpenSpout\\Common\\Entity\\Cell\\FormulaCell) exit(2); echo (string) $cell->getValue(), PHP_EOL; } $reader->close();', path.join(root, 'vendor/autoload.php'), file], { encoding: 'utf8' });
+        assert.ok(contents.includes('QA-RKA-HANDOFF') && contents.includes(fixture.replace.number));
+        assert.ok(!contents.includes(fixture.repair.number));
     });
     const verified = JSON.parse(cli('verify').trim().split('\n').at(-1));
     assert.equal(verified.pass, true);

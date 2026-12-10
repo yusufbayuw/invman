@@ -78,6 +78,7 @@ abstract class ManagementMembershipRelationManager extends RelationManager
             Tables\Columns\TextColumn::make('description')->label('Deskripsi')->wrap()->visible(static::$userOwner),
             Tables\Columns\TextColumn::make('pivot.created_at')->label('Ditambahkan pada')->dateTime()->toggleable(isToggledHiddenByDefault: true),
         ])->headerActions([
+                \App\Filament\Actions\ScopedTableExport::action(),
             Tables\Actions\Action::make('addMember')->label(static::$userOwner ? 'Tambahkan ke Kelompok' : 'Tambahkan Anggota')
                 ->authorize(fn () => $this->canManage())
                 ->form([Select::make('member_id')->label(static::$userOwner ? 'Kelompok Pengelola' : 'Pengguna')->required()

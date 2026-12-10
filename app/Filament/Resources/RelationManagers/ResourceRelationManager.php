@@ -77,6 +77,7 @@ abstract class ResourceRelationManager extends RelationManager
                 $query->whereIn($column, static::$relatedResource::getEloquentQuery()->select($column));
             })
             ->headerActions([
+                \App\Filament\Actions\ScopedTableExport::action(),
                 Tables\Actions\CreateAction::make()->databaseTransaction()->label('Tambah '.static::$relatedResource::getModelLabel())
                     ->mutateFormDataUsing(fn (array $data): array => $this->guardData($data))
                     ->using(fn (array $data): Model => $this->createRelated($data)),

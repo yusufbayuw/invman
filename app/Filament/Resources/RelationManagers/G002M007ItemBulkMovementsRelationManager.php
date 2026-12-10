@@ -17,6 +17,7 @@ class G002M007ItemBulkMovementsRelationManager extends ReadOnlyRelationManager
     public function table(Table $table): Table
     {
         return parent::table($table)->headerActions([
+                \App\Filament\Actions\ScopedTableExport::action(),
             Action::make('adjustStock')->label('Catat Perubahan Stok')
                 ->authorize(fn () => ! $this->isReadOnly() && $this->getOwnerRecord()->isBulk() && auth()->user()?->can('update', $this->getOwnerRecord()))
                 ->form([

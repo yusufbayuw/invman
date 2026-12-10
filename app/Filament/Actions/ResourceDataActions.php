@@ -27,19 +27,21 @@ class ResourceDataActions
         // Import the complete parent draft rather than bypassing that lifecycle.
         $importResource = in_array($resource::getModel(), [G005M009ItemReservation::class, G005M010RoomReservation::class, G005M019VehicleReservation::class, G005M016ItemReservationDetail::class], true)
             ? G004M008ActivityResource::class : $resource;
-        $editable = fn (): bool => $exchange->canUseImport($importResource);
+        $editable = fn ($livewire): bool => ! ($livewire instanceof \Filament\Resources\RelationManagers\RelationManager)
+            && $resource::canViewAny() && $exchange->canUseImport($importResource);
         $createOnly = $importResource::getModel() === Ticket::class;
         $loanImport = $importResource === G004M008ActivityResource::class;
 
         return [
             Action::make('exportData')->label('Ekspor Excel (.xlsx)')->icon('heroicon-o-arrow-down-tray')
-                ->visible(fn () => $resource::canViewAny())
+                ->visible(fn ($livewire) => ! ($livewire instanceof \Filament\Resources\RelationManagers\RelationManager) && $resource::canViewAny())
+                ->authorize(fn ($livewire) => ! ($livewire instanceof \Filament\Resources\RelationManagers\RelationManager) && $resource::canViewAny())
                 ->action(fn ($livewire) => $exchange->download($resource, query: $livewire->getFilteredSortedTableQuery())),
             Action::make('downloadTemplate')->label($loanImport ? 'Template Pengajuan' : 'Unduh Template')->icon('heroicon-o-document-arrow-down')
-                ->visible(fn () => $editable() && $resource::canViewAny())
+                ->visible($editable)->authorize($editable)
                 ->action(fn () => $exchange->download($importResource, template: true)),
             Action::make('importData')->label($loanImport ? 'Impor Draf Pengajuan' : 'Impor Data')->icon('heroicon-o-arrow-up-tray')
-                ->visible(fn () => $editable() && $resource::canViewAny())
+                ->visible($editable)->authorize($editable)
                 ->modalHeading('Impor '.$importResource::getPluralModelLabel())
                 ->modalDescription(($loanImport ? 'Impor selalu menyimpan DRAF pengajuan lengkap, tanpa mengubah status persetujuan, serah terima, atau alokasi. ID adalah ID pengajuan, bukan ID reservasi. ' : '').'Gunakan Excel Workbook (.xlsx) dari template terbaru, satu lembar kerja, maksimal 5 MB / 1.000 baris data. Jika ada kesalahan, seluruh impor dibatalkan.')
                 ->form([
@@ -49,13 +51,17 @@ class ResourceDataActions
                         ->content('Impor membuat laporan baru. Tiket yang sudah dibuat diperbarui melalui tindakan triase, penugasan, dan perubahan status yang tercatat dalam audit.'),
                     Placeholder::make('loan_guide')->label('Kebutuhan peminjaman')->visible($loanImport)
                         ->content('Kolom needs berisi JSON, contoh: [{"type":"room","room_id":1},{"type":"item","item_id":2,"quantity":3},{"type":"vehicle","vehicle_id":4}]. Jadwal diperiksa saat impor. Saat edit, seluruh daftar needs menggantikan kebutuhan lama. borrower_id dikosongkan untuk akun sendiri. Impor mewakili Sarpras lain membutuhkan borrower_id dan override_reason, sesuai kewenangan yang berlaku.'),
-                    Select::make('mode')->label('Mode impor')->required()->default($createOnly ? 'create' : 'upsert')->options($createOnly ? ['create' => 'Tambah laporan baru (ID kosong)'] : [
-                        'create' => 'Tambah saja (ID harus kosong)', 'update' => 'Edit saja (ID wajib)', 'upsert' => 'Tambah dan edit sesuai ID',
-                    ]),
+                    Select::make('mode')->label('Mode impor')->required()
+                        ->default(fn () => $createOnly ? 'create' : ($importResource::canCreate() ? 'upsert' : 'update'))
+                        ->options(fn (): array => $createOnly ? ['create' => 'Tambah laporan baru (ID kosong)']
+                            : ($importResource::canCreate() ? [
+                                'create' => 'Tambah saja (ID harus kosong)', 'update' => 'Edit saja (ID wajib)', 'upsert' => 'Tambah dan edit sesuai ID',
+                            ] : ['update' => 'Edit saja (ID wajib)'])),
                     FileUpload::make('file')->label('Berkas Excel (.xlsx)')->required()->storeFiles(false)
                         ->acceptedFileTypes([XlsxDataFile::MIME_TYPE])->maxSize(5120),
                 ])
-                ->action(function (array $data, $livewire) use ($exchange, $importResource): void {
+                ->action(function (array $data, $livewire) use ($exchange, $importResource, $editable): void {
+                    abort_unless($editable($livewire), 403);
                     abort_unless($data['file'] instanceof TemporaryUploadedFile, 422);
                     try {
                         $result = $exchange->import($importResource, $data['file']->getRealPath(), $data['mode']);
