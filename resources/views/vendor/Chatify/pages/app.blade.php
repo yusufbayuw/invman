@@ -113,3 +113,7 @@
 
 @include('Chatify::layouts.modals')
 @include('Chatify::layouts.footerLinks')
+
+@if(request()->is(trim(config('chatify.routes.prefix'), '/').'*'))
+    @include('components.file-preview-modal')
+@endif

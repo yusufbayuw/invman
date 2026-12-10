@@ -183,6 +183,9 @@ class G004M008ActivityResource extends Resource
                             ->inlineLabel(),
                         \Filament\Infolists\Components\TextEntry::make('attachment')
                             ->label('Lampiran')
+                            ->formatStateUsing(fn (): string => 'Lihat lampiran')
+                            ->url(fn (G004M008Activity $record): ?string => filled($record->attachment) ? route('files.record', ['kind' => 'activity', 'id' => $record->id]) : null)
+                            ->placeholder('-')
                             ->inlineLabel()
                             ->visible(fn (G004M008Activity $record): bool => static::canViewFullActivity($record)),
                     ]),
@@ -231,6 +234,9 @@ class G004M008ActivityResource extends Resource
                         \Filament\Infolists\Components\TextEntry::make('return_checklist.created_at')
                             ->label('Diisi pada')
                             ->dateTime(),
+                        \Filament\Infolists\Components\TextEntry::make('return_checklist.photo')->label('Foto kondisi')
+                            ->formatStateUsing(fn (): string => 'Lihat foto')
+                            ->url(fn (G004M008Activity $record): ?string => filled($record->return_checklist?->photo) ? route('files.record', ['kind' => 'activity-checklist', 'id' => $record->id]) : null),
                     ])
                     ->columns(3)
                     ->visible(fn (G004M008Activity $record): bool => static::canViewFullActivity($record)
@@ -362,6 +368,7 @@ class G004M008ActivityResource extends Resource
                     ->after('start_time')
                     ->minDate(fn (Get $get) => $get('start_time') ? \Carbon\Carbon::parse($get('start_time'))->addMinute() : now()),
                 Forms\Components\FileUpload::make('attachment')
+                    ->directory('loan-request-attachments')
                     ->label('Lampiran (jika ada)'),
             ]);
     }
@@ -414,8 +421,8 @@ class G004M008ActivityResource extends Resource
                     ->sortable(),
                 Tables\Columns\TextColumn::make('attachment')
                     ->label('Lampiran')
-                    ->formatStateUsing(fn ($record) => $record->attachment ? 'file' : null)
-                    ->simpleLightbox(fn ($record) => $record?->attachment ?? null, defaultDisplayUrl: true),
+                    ->state(fn (G004M008Activity $record): ?string => static::canViewFullActivity($record) && filled($record->attachment) ? 'Lihat lampiran' : null)
+                    ->url(fn (G004M008Activity $record): ?string => static::canViewFullActivity($record) && filled($record->attachment) ? route('files.record', ['kind' => 'activity', 'id' => $record->id]) : null),
                 Tables\Columns\TextColumn::make('created_at')
                     ->dateTime()
                     ->sortable()

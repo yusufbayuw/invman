@@ -64,7 +64,7 @@ class TicketExecutionResultsRelationManager extends RelationManager
                         Forms\Components\Textarea::make('material')->label('Snapshot pertanggungjawaban material')->rows(5)->disabled()->dehydrated(false),
                         Forms\Components\Textarea::make('decisions')->label('Riwayat pemeriksaan dan pengetahuan')->rows(8)->disabled()->dehydrated(false),
                     ]),
-                Tables\Actions\Action::make('proof')->label('Unduh Bukti')->icon('heroicon-o-paper-clip')
+                Tables\Actions\Action::make('proof')->label('Lihat Bukti')->icon('heroicon-o-paper-clip')
                     ->form([
                         Forms\Components\Select::make('attachment')->label('Bukti hasil versi ini')->required()
                             ->options(fn (WorkOrderExecutionResult $record) => collect($record->evidence)->mapWithKeys(fn ($entry, $i) => [$entry['id'] => 'Bukti '.($i + 1)])->all()),
@@ -73,7 +73,7 @@ class TicketExecutionResultsRelationManager extends RelationManager
                         abort_unless(static::canViewForRecord($this->getOwnerRecord(), $this->getPageClass()), 403);
                         abort_unless(collect($record->evidence)->contains('id', $data['attachment']), 404);
                         $attachment = $this->getOwnerRecord()->attachments()->where('ticket_comment_id', $record->evidence_comment_id)->findOrFail($data['attachment']);
-                        return redirect()->to(route('tickets.attachment', ['attachment' => $attachment->id, 'download' => 1]));
+                        $this->dispatch('file-preview:open', url: $attachment->preview_url, name: $attachment->original_name);
                     }),
             ])->bulkActions([]);
     }

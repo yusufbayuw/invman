@@ -262,8 +262,8 @@ class TicketingCoreTest extends TestCase
         $attachment = $ticket->attachments()->firstOrFail();
 
         Livewire::actingAs($reporter)->test(ViewTicket::class, ['record' => $ticket->id])
-            ->assertSee('Lihat PDF')
-            ->assertSee('pemeriksaan.pdf');
+            ->assertSee('pemeriksaan.pdf')
+            ->assertSee($attachment->preview_url, false);
 
         $preview = $this->actingAs($reporter)->get($attachment->preview_url)
             ->assertOk()->assertHeader('Content-Type', 'application/pdf')

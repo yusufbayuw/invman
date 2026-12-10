@@ -268,9 +268,7 @@ class TicketMaintenanceV3Test extends TestCase
             ->assertDontSee('Kebutuhan Material')
             ->assertActionVisible('maintenancePdf')
             ->assertSee('Lihat Bukti Laporan')
-            ->mountAction('maintenancePdf')
-            ->assertSee('Unduh PDF')
-            ->assertSee('Pratinjau Bukti Laporan');
+            ->assertActionHasUrl('maintenancePdf', $url.'?preview=1');
 
         app(TicketMaintenanceService::class)->approve($d['ticket'], $d['facility'], $d['technician']->id);
         Livewire::actingAs($d['reporter'])
@@ -280,9 +278,7 @@ class TicketMaintenanceV3Test extends TestCase
             ->assertDontSee('Analisis masalah')
             ->assertDontSee('Audit teknis')
             ->assertActionVisible('maintenancePdf')
-            ->mountAction('maintenancePdf')
-            ->assertSee('Unduh PDF')
-            ->assertSee('Pratinjau Form Perawatan');
+            ->assertActionHasUrl('maintenancePdf', $url.'?preview=1');
 
         $admin = User::factory()->create(['is_enabled' => true]);
         $admin->assignRole(config('role.admin'));

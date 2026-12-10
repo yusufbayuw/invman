@@ -369,28 +369,37 @@ final class WorkOrderCashService
         return $revision ? $this->rows($revision, false) : collect();
     }
 
-    private function assertEvidence(WorkOrderCashEntry $entry): void
+    private function assertEvidence(WorkOrderCashEntry $entry): array
     {
         if (! $entry->evidence_path || ! $entry->evidence_sha256) {
             $this->reject('Bukti pembayaran tidak tersedia.');
         }
-        app(TicketAttachmentSecurity::class)->inspect($entry->evidence_path, scan: false);
+        $file = app(TicketAttachmentSecurity::class)->inspect($entry->evidence_path, scan: false);
         if (! hash_equals($entry->evidence_sha256, (string) hash_file('sha256', Storage::disk('local')->path($entry->evidence_path)))) {
             $this->reject('Bukti pembayaran berubah.');
         }
+
+        return $file;
     }
 
     public function download(WorkOrderMaterialOrder $order, User $actor, int $entryId): StreamedResponse
+    {
+        return $this->serveEvidence($order, $actor, $entryId, true);
+    }
+
+    public function serveEvidence(WorkOrderMaterialOrder $order, User $actor, int $entryId, bool $download): StreamedResponse
     {
         $entry = $this->entries($order, $actor)->firstWhere('id', $entryId);
         if (! $entry || $entry->kind !== 'spend') {
             $this->reject('Nota tidak tersedia.');
         }
-        $this->assertEvidence($entry);
-        $this->audit($order->ticket, $actor, 'work_order_cash_receipt_downloaded', $entry->id);
+        $file = $this->assertEvidence($entry);
+        $this->audit($order->ticket, $actor, $download ? 'work_order_cash_receipt_downloaded' : 'work_order_cash_receipt_viewed', $entry->id);
 
-        return Storage::disk('local')->download($entry->evidence_path, 'nota-'.$entry->id.'.'.pathinfo($entry->evidence_path, PATHINFO_EXTENSION), [
+        return Storage::disk('local')->response($entry->evidence_path, 'nota-'.$entry->id.'.'.pathinfo($entry->evidence_path, PATHINFO_EXTENSION), [
             'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff',
-        ]);
+            'Content-Type' => $file['mime'], 'Content-Security-Policy' => 'sandbox',
+            'X-Frame-Options' => 'SAMEORIGIN', 'Referrer-Policy' => 'no-referrer',
+        ], $download ? 'attachment' : 'inline');
     }
 }

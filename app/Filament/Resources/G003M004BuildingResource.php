@@ -62,6 +62,7 @@ class G003M004BuildingResource extends Resource
                     ->label('Lokasi')
                     ->columnSpanFull(),
                 Forms\Components\FileUpload::make('photo')
+                    ->directory('building-photos')
                     ->label('Foto Bangunan')
                     ->image()
                     ->columnSpanFull(),
@@ -80,7 +81,7 @@ class G003M004BuildingResource extends Resource
                 Tables\Columns\ImageColumn::make('photo')
                     ->label('Foto Bangunan')
                     ->circular()
-                    ->simpleLightbox(),
+                    ->url(fn ($record): ?string => filled($record->photo) ? route('files.record', ['kind' => 'building', 'id' => $record->id]) : null),
                 Tables\Columns\TextColumn::make('created_at')
                     ->dateTime()
                     ->sortable()

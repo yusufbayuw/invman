@@ -62,6 +62,7 @@ class G003M005FloorResource extends Resource
                 Forms\Components\TextInput::make('name')
                     ->label('Nama Lantai'),
                 Forms\Components\FileUpload::make('map')
+                    ->directory('floor-maps')
                     ->label('Denah Lantai')
                     ->image(),
             ]);
@@ -82,7 +83,7 @@ class G003M005FloorResource extends Resource
                     ->sortable(),
                 Tables\Columns\ImageColumn::make('map')
                     ->label('Denah Lantai')
-                    ->simpleLightbox(),
+                    ->url(fn ($record): ?string => filled($record->map) ? route('files.record', ['kind' => 'floor', 'id' => $record->id]) : null),
                 Tables\Columns\TextColumn::make('created_at')
                     ->dateTime()
                     ->sortable()

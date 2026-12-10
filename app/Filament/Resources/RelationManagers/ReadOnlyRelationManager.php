@@ -103,7 +103,25 @@ abstract class ReadOnlyRelationManager extends RelationManager
             ->label(static::fieldLabel($field))->formatStateUsing(fn ($state) => static::display($state))
             ->wrap()->limit(100)->toggleable(isToggledHiddenByDefault: $index > 6), $this->fields(), array_keys($this->fields())))
             ->defaultSort('created_at', 'desc')->description('Catatan ini dibuat oleh proses aplikasi. Gunakan tindakan proses untuk mencatat perubahan; riwayat tidak ditimpa atau dihapus.')
-            ->headerActions([])->actions([Tables\Actions\ViewAction::make()->label('Lihat rincian')])->bulkActions([]);
+            ->headerActions([])->actions([
+                Tables\Actions\ViewAction::make()->label('Lihat rincian'),
+                Tables\Actions\Action::make('previewEvidence')->label('Lihat bukti')->icon('heroicon-o-eye')
+                    ->visible(fn (Model $record): bool => $this->evidenceUrl($record) !== null)
+                    ->url(fn (Model $record): ?string => $this->evidenceUrl($record)),
+            ])->bulkActions([]);
+    }
+
+    private function evidenceUrl(Model $record): ?string
+    {
+        [$kind, $id, $path] = match (true) {
+            $record instanceof \App\Models\LoanHandoverReceipt => ['handover', $record->id, $record->proof_path],
+            $record instanceof \App\Models\LoanCheckoutChecklist => ['checkout-photo', $record->id, $record->photo],
+            $record instanceof \App\Models\LoanReservationChecklist => ['return-photo', $record->id, $record->photo],
+            $record instanceof \App\Models\LoanRequestChecklist => ['activity-checklist', $record->g004_m008_activity_id, $record->photo],
+            default => [null, null, null],
+        };
+
+        return filled($kind) && filled($path) ? route('files.record', ['kind' => $kind, 'id' => $id]) : null;
     }
 
     protected function canView(Model $record): bool
