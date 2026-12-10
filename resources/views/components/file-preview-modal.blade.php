@@ -8,7 +8,7 @@
     <div data-preview-content role="region" aria-label="Isi pratinjau" aria-live="polite"></div>
     <footer>
         <small data-preview-meta></small>
-        <div><a data-preview-download download hidden>Unduh File</a><button type="button" data-preview-close>Tutup</button></div>
+        <div><a data-preview-direct target="_blank" rel="noopener noreferrer" hidden>Buka di Tab Baru</a><a data-preview-download download hidden>Unduh File</a><button type="button" data-preview-close>Tutup</button></div>
     </footer>
 </dialog>
 <style>
@@ -23,7 +23,7 @@
     #file-preview-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:1rem; font-weight:700; margin:0; }
     #file-preview-modal small { color:#64748b; font-size:.75rem; }
     #file-preview-modal button,#file-preview-modal a { border:1px solid #d1d5db; border-radius:.5rem; padding:.5rem .8rem; font-size:.875rem; font-weight:600; cursor:pointer; text-decoration:none; }
-    #file-preview-modal footer div { display:flex; align-items:center; gap:.5rem; }
+    #file-preview-modal footer div { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
     #file-preview-modal footer button { background:#4338ca; border-color:#4338ca; color:white; }
     #file-preview-modal [data-preview-content] { flex:1; min-height:0; overflow:auto; background:#f1f5f9; padding:.75rem; display:flex; align-items:center; justify-content:center; }
     #file-preview-modal [data-preview-content] iframe { width:100%; height:100%; border:0; background:white; }
@@ -44,6 +44,7 @@
     const title = modal.querySelector('#file-preview-title');
     const meta = modal.querySelector('[data-preview-meta]');
     const download = modal.querySelector('[data-preview-download]');
+    const direct = modal.querySelector('[data-preview-direct]');
     const limit = 20 * 1024 * 1024;
     let controller, objectUrl, opener, sequence = 0;
     const message = text => {
@@ -97,8 +98,16 @@
         meta.textContent = 'Memuat...';
         download.hidden = true;
         download.removeAttribute('href');
+        direct.hidden = true;
+        direct.removeAttribute('href');
         message('Memuat pratinjau file...');
-        if (!modal.open) modal.showModal();
+        if (!modal.open) {
+            try { modal.showModal(); } catch (_) {
+                cleanup();
+                location.assign(preview.href);
+                return;
+            }
+        }
         try {
             const response = await fetch(preview, { credentials:'same-origin', redirect:'error', cache:'no-store', signal });
             if (id !== sequence) return;
@@ -117,6 +126,13 @@
                 await response.body?.cancel();
                 message('Format ini tidak dapat dipratinjau. Gunakan Unduh File untuk membukanya. Dokumen tidak dikirim ke layanan eksternal.');
                 return;
+            }
+            if (mime === 'application/pdf' || images.includes(mime) || videos.includes(mime) || audio.includes(mime)) {
+                direct.href = preview.href;
+                direct.hidden = false;
+            }
+            if (mime === 'application/pdf') {
+                meta.textContent = 'PDF · Jika pratinjau kosong, pilih Buka di Tab Baru atau Unduh File.';
             }
             if (Number(response.headers.get('Content-Length')) > limit) {
                 await response.body?.cancel();
@@ -156,14 +172,15 @@
         } catch (error) {
             if (id === sequence && error.name !== 'AbortError') {
                 download.hidden = true;
+                direct.hidden = true;
                 meta.textContent = '';
                 message(error instanceof TypeError ? 'File tidak dapat diakses. Periksa koneksi atau sesi login Anda.' : (error.message || 'File tidak dapat diakses.'));
             }
         }
     }
     document.addEventListener('click', event => {
-        const link = event.target.closest('a[href]');
-        if (!link || link.hasAttribute('download') || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+        if (!link || link.hasAttribute('download') || link.hasAttribute('data-preview-direct') || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         let url;
         try { url = new URL(link.href, location.href); } catch (_) { return; }
         const kind = classify(url);

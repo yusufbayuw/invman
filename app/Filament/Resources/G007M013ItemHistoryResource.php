@@ -99,6 +99,7 @@ class G007M013ItemHistoryResource extends Resource
                     ->label('Foto Dokumentasi')
                     ->image()
                     ->directory('item-history')
+                    ->hintAction(\App\Filament\Support\RecordFilePreview::hint('item-history', 'photo'))
                     ->columnSpanFull(),
             ])
             ->columns(2);

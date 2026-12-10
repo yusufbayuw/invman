@@ -37,7 +37,20 @@ foreach(['IT','Perpustakaan'] as $groupName){
  $reporter=User::where('username','sarpras.sd')->firstOrFail();auth()->setUser($reporter);
  if(!App\Models\Ticket::where('title','QA Managed '.$groupName)->exists())app(TicketService::class)->open($reporter,['ticket_category_id'=>TicketCategory::where('slug','maintenance_equipment')->value('id'),'title'=>'QA Managed '.$groupName,'description'=>'Synthetic group-owned asset maintenance report','location'=>'QA SD '.$groupName,'asset_type'=>'item','asset_id'=>$asset->id,'reported_urgency'=>'normal']);
 }
+// Exercise real legacy checklist upload and the authorized viewer from a
+// normal authenticated browser session. The database guard above is mandatory.
+$viewerItem = G002M007Item::where('name', 'QA Stock 10')->firstOrFail()->item_instance()->firstOrFail();
+$viewerPhoto = \Illuminate\Support\Str::random(40).'.png';
+$viewerImage = \Illuminate\Http\UploadedFile::fake()->image('qa-viewer.png', 32, 32);
+if (! \Illuminate\Support\Facades\Storage::disk(config('filament.default_filesystem_disk', 'public'))->put($viewerPhoto, $viewerImage->getContent())) {
+    throw new RuntimeException('Cannot write isolated viewer fixture');
+}
+$viewerChecklist = \App\Models\G009M022ItemInstanceChecklist::firstOrNew([
+    'g002_m015_item_instance_id' => $viewerItem->id, 'date' => now()->startOfMonth()->toDateString(),
+]);
+$viewerChecklist->fill(['user_id' => $admin->id, 'photo' => $viewerPhoto, 'is_ok' => true])->save();
 $manifest=['persona_mapping'=>['Admin'=>'admin','Sarpras TK'=>'sarpras.daycare','Sarpras SD'=>'sarpras.sd','Sarpras SMP'=>'sarpras.smp','Sarpras SMA'=>'sarpras.sma','Sarpras Universitas (unit sintetis TBU)'=>'sarpras.tbu','Staf Fasilitas'=>'wo.demo.fasilitas.staff','Supervisor Fasilitas'=>'wo.demo.fasilitas.spv','Manager Fasilitas'=>'wo.demo.fasilitas.manager','Pengelola IT'=>'wo.demo.it.staff','Pengelola Perpustakaan'=>'wo.demo.perpustakaan.staff','Koordinator'=>'wo.demo.teknisi.koordinator','Teknisi'=>'wo.demo.teknisi.petugas'],'database_driver'=>DB::getDriverName(),'database_is_isolated'=>true,'units'=>G001M001Unit::pluck('name'),'users'=>User::get()->map(fn($u)=>['id'=>$u->id,'username'=>$u->username,'enabled'=>$u->is_enabled,'roles'=>$u->roles->pluck('name'),'titles'=>$u->workOrderAssignments()->with('jobTitle')->get()->pluck('jobTitle.name')]),'items'=>G002M007Item::where('name','like','QA %')->get(['id','name','quantity','available_quantity']),'tickets'=>App\Models\Ticket::where('title','like','QA Operational %')->get(['id','number','title','status']),'workflow_published'=>true];
+$manifest['viewer_checklist_id'] = $viewerChecklist->id;
 file_put_contents($root.'/docs/operational-readiness/evidence/2026-11-04/fixtures.json',json_encode($manifest,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES));
 echo 'Synthetic organization prepared: '.User::count().' users, '.G001M001Unit::count()." units.\n";
 
