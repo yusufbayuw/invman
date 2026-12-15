@@ -81,16 +81,17 @@ class CreateWorkflow extends CreateRecord
     {
         return DB::transaction(function () use ($data): WorkOrderWorkflow {
             $unit = $data['g001_m001_unit_id'] ?? null;
-            app(WorkOrderWorkflowService::class)->lockScope($unit);
+            $management = $data['g002_m003_item_management_id'] ?? null;
+            app(WorkOrderWorkflowService::class)->lockScope($unit, $management);
             $hasDraft = WorkOrderWorkflow::query()
-                ->where('g001_m001_unit_id', $unit)->where('status', 'draft')->exists();
+                ->forScope($unit, $management)->where('status', 'draft')->exists();
             if ($hasDraft) {
                 throw \Illuminate\Validation\ValidationException::withMessages([
                     'workflow' => 'Masih ada draft untuk cakupan ini. Sunting draft tersebut terlebih dahulu.',
                 ]);
             }
             $data['steps'] = app(WorkOrderWorkflowService::class)->validateSteps($data['steps'] ?? []);
-            $data['version'] = (int) WorkOrderWorkflow::query()->where('g001_m001_unit_id', $unit)->max('version') + 1;
+            $data['version'] = (int) WorkOrderWorkflow::query()->forScope($unit, $management)->max('version') + 1;
             $data['status'] = 'draft';
             $data['created_by'] = auth()->id();
             return WorkOrderWorkflow::query()->create($data);

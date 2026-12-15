@@ -262,6 +262,7 @@ class TicketResource extends Resource
     {
         return $ticket->usesAdvancedWorkflow() && $ticket->status === 'open'
             && ! $ticket->workOrderIntake && auth()->user()?->isFacility()
+            && app(TicketVisibility::class)->hasHandlingScope(auth()->user(), $ticket)
             && ! app(WorkOrderWorkflowService::class)->configuredDispositionAuthority($ticket);
     }
 
@@ -323,7 +324,7 @@ class TicketResource extends Resource
                 Infolists\Components\TextEntry::make('category.name')->label('Kategori'),
                 Infolists\Components\TextEntry::make('reporter.name')->label('Pelapor'),
                 Infolists\Components\TextEntry::make('unit.name')->label('Unit')->visible(fn (Ticket $record): bool => $record->unit !== null),
-                Infolists\Components\TextEntry::make('management.name')->label('Pengelola')->placeholder('Menunggu penetapan'),
+                Infolists\Components\TextEntry::make('management.name')->label('Pengelola')->placeholder('Triase Fasilitas'),
                 Infolists\Components\TextEntry::make('assignee.name')->label('Petugas')->placeholder('Belum ditugaskan'),
                 Infolists\Components\TextEntry::make('priority')->label('Prioritas')->badge()
                     ->formatStateUsing(fn (string $state): string => self::PRIORITY_LABELS[$state] ?? $state)

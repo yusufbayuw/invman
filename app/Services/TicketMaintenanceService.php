@@ -70,9 +70,7 @@ class TicketMaintenanceService
             $authority = WorkOrderAuthoritySnapshot::lock([$manager->id, $locked->reporter_id, $technicianId]);
             $manager = $authority->user($manager->id);
             if ($overrideReason !== null) {
-                app(HierarchyOverrideService::class)->authorize(
-                    $manager, null, $locked->g001_m001_unit_id, $locked->g002_m003_item_management_id,
-                );
+                app(TicketVisibility::class)->authorizeOverride($manager, null, $locked);
             } elseif (! app(WorkOrderWorkflowService::class)->canPerform($locked, $manager, 'assign', $authority)) {
                 $this->reject('Tidak berwenang menyetujui atau menugaskan perbaikan ini.');
             }
@@ -122,7 +120,7 @@ class TicketMaintenanceService
         if ($ticket->status !== 'triaged' || ! $case->approved_at || $case->accepted_at) {
             return false;
         }
-        if ($actor->isFacility()) {
+        if ($this->canDelegateBroadly($ticket, $actor)) {
             return true;
         }
         $descendants = TicketTeamMember::descendantsOf($actor);
@@ -133,13 +131,21 @@ class TicketMaintenanceService
         );
     }
 
+    private function canDelegateBroadly(Ticket $ticket, User $actor): bool
+    {
+        return $ticket->handling_scoped
+            ? app(TicketVisibility::class)->hasHandlingScope($actor, $ticket)
+                && ($actor->isAdmin() || app(WorkOrderWorkflowService::class)->canPerform($ticket, $actor, 'assign'))
+            : $actor->isFacility();
+    }
+
     /** @return array<int, string> */
     public function delegationOptions(Ticket $ticket, ?User $actor): array
     {
         if (! $this->canDelegate($ticket, $actor)) {
             return [];
         }
-        $ids = $actor->isFacility()
+        $ids = $this->canDelegateBroadly($ticket, $actor)
             ? TicketTeamMember::query()->where('is_active', true)->pluck('user_id')->all()
             : TicketTeamMember::descendantsOf($actor);
         $ids = array_values(array_diff(array_map('intval', $ids), [(int) $ticket->reporter_id]));
@@ -168,7 +174,7 @@ class TicketMaintenanceService
             $target = User::query()->find($technicianId);
             if (! $target || ! TicketTeamMember::qualifiesFor($locked, $target)
                 || $technicianId === (int) $locked->assigned_to
-                || (! $actor->isFacility() && ! in_array($technicianId, TicketTeamMember::descendantsOf($actor), true))) {
+                || (! $this->canDelegateBroadly($locked, $actor) && ! in_array($technicianId, TicketTeamMember::descendantsOf($actor), true))) {
                 $this->reject('Pilih anggota aktif di bawah hierarki Anda dan sesuai pengelola tiket.');
             }
             $from = (string) $locked->assigned_to;
@@ -195,9 +201,7 @@ class TicketMaintenanceService
                 if (! $assignee) {
                     $this->reject('Petugas yang ditugaskan tidak ditemukan.');
                 }
-                app(HierarchyOverrideService::class)->authorize(
-                    $technician, $assignee, $locked->g001_m001_unit_id, $locked->g002_m003_item_management_id,
-                );
+                app(TicketVisibility::class)->authorizeOverride($technician, $assignee, $locked);
             }
             if (($overrideReason === null && ($locked->assigned_to !== $technician->id
                     || ! TicketTeamMember::qualifiesFor($locked, $technician)))
@@ -276,9 +280,7 @@ class TicketMaintenanceService
                 if (! $assignee) {
                     $this->reject('Petugas yang ditugaskan tidak ditemukan.');
                 }
-                app(HierarchyOverrideService::class)->authorize(
-                    $technician, $assignee, $locked->g001_m001_unit_id, $locked->g002_m003_item_management_id,
-                );
+                app(TicketVisibility::class)->authorizeOverride($technician, $assignee, $locked);
             }
             if (($overrideReason === null && ($locked->assigned_to !== $technician->id
                     || ! TicketTeamMember::qualifiesFor($locked, $technician)))
@@ -342,9 +344,7 @@ class TicketMaintenanceService
             }
             $originalReporter = User::query()->find($locked->reporter_id);
             if ($overrideReason !== null) {
-                app(HierarchyOverrideService::class)->authorize(
-                    $reporter, $originalReporter, $locked->g001_m001_unit_id, $locked->g002_m003_item_management_id,
-                );
+                app(TicketVisibility::class)->authorizeOverride($reporter, $originalReporter, $locked);
             }
             if (! $reporter->is_enabled || $locked->status !== 'resolved' || ! $case->work_finished_at
                 || $case->verified_at || ($overrideReason === null && ($locked->reporter_id !== $reporter->id
@@ -384,9 +384,7 @@ class TicketMaintenanceService
             $authority = WorkOrderAuthoritySnapshot::lock([$manager->id, $locked->reporter_id]);
             $manager = $authority->user($manager->id);
             if ($overrideReason !== null) {
-                app(HierarchyOverrideService::class)->authorize(
-                    $manager, null, $locked->g001_m001_unit_id, $locked->g002_m003_item_management_id,
-                );
+                app(TicketVisibility::class)->authorizeOverride($manager, null, $locked);
             } elseif (! app(WorkOrderWorkflowService::class)->canPerform($locked, $manager, 'close', $authority)) {
                 $this->reject('Tidak berwenang mengesahkan perbaikan ini.');
             }
@@ -461,15 +459,22 @@ class TicketMaintenanceService
         }
     }
 
+    public function canCancel(Ticket $ticket, User $manager): bool
+    {
+        return $manager->is_enabled && ($ticket->handling_scoped
+            ? ($manager->isAdmin() || app(WorkOrderWorkflowService::class)->canPerform($ticket, $manager, 'assign'))
+            : $manager->isFacility());
+    }
+
     public function cancel(Ticket $ticket, User $manager, string $notes): void
     {
-        if (! $manager->is_enabled || ! $manager->isFacility() || mb_strlen(trim($notes)) < 5) {
+        if (! $this->canCancel($ticket, $manager) || mb_strlen(trim($notes)) < 5) {
             $this->reject('Pembatalan memerlukan fasilitas/admin dan alasan.');
         }
         DB::transaction(function () use ($ticket, $manager, $notes): void {
             $locked = $this->locked($ticket);
             $case = $this->case($locked);
-            if (! in_array($locked->status, ['open', 'triaged'], true) || $case->accepted_at) {
+            if (! $this->canCancel($locked, $manager) || ! in_array($locked->status, ['open', 'triaged'], true) || $case->accepted_at) {
                 $this->reject('Pekerjaan yang telah dimulai tidak dapat dibatalkan secara langsung.');
             }
             if ($case->asset_hold_at && ! $case->asset_released_at) {

@@ -8,7 +8,6 @@ use App\Models\Ticket;
 use App\Models\TicketTeamMember;
 use App\Models\User;
 use App\Models\WorkOrderApproval;
-use App\Services\HierarchyOverrideService;
 use App\Services\TicketMaintenanceService;
 use App\Services\TicketService;
 use App\Services\TicketVisibility;
@@ -898,7 +897,7 @@ class ViewTicket extends ViewRecord
                 ->label('Batalkan Pengajuan')->icon('heroicon-o-x-circle')->color('danger')
                 ->visible(fn (): bool => $this->getRecord()->maintenance !== null
                     && in_array($this->getRecord()->status, ['open', 'triaged'], true)
-                    && (auth()->user()?->isFacility() ?? false))
+                    && app(TicketMaintenanceService::class)->canCancel($this->getRecord(), auth()->user()))
                 ->form([Forms\Components\Textarea::make('notes')->label('Alasan pembatalan')->required()->minLength(5)])
                 ->action(fn (array $data) => app(TicketMaintenanceService::class)
                     ->cancel($this->getRecord(), auth()->user(), $data['notes'])),
@@ -928,7 +927,7 @@ class ViewTicket extends ViewRecord
                 }),
             Actions\Action::make('status')
                 ->label('Proses Status')->icon('heroicon-o-arrow-path')
-                ->visible(fn (): bool => $this->getRecord()->maintenance === null)
+                ->visible(fn (): bool => $this->getRecord()->maintenance === null && $this->availableTransitions() !== [])
                 ->form([
                     Forms\Components\Select::make('to')->label('Status baru')->required()
                         ->options(fn (): array => $this->availableTransitions()),
@@ -982,9 +981,7 @@ class ViewTicket extends ViewRecord
     private function canOverrideSuperior(): bool
     {
         $ticket = $this->getRecord();
-        return auth()->user() !== null && app(HierarchyOverrideService::class)->can(
-            auth()->user(), null, $ticket->g001_m001_unit_id, $ticket->g002_m003_item_management_id,
-        );
+        return auth()->user() !== null && app(TicketVisibility::class)->canOverride(auth()->user(), null, $ticket);
     }
 
     private function canOverrideAssigned(): bool
@@ -993,9 +990,7 @@ class ViewTicket extends ViewRecord
         $actor = auth()->user();
         $subject = User::query()->find($ticket->assigned_to);
         return $actor !== null && $subject !== null
-            && app(HierarchyOverrideService::class)->can(
-                $actor, $subject, $ticket->g001_m001_unit_id, $ticket->g002_m003_item_management_id,
-            );
+            && app(TicketVisibility::class)->canOverride($actor, $subject, $ticket);
     }
 
     private function canOverrideReporter(): bool
@@ -1003,9 +998,7 @@ class ViewTicket extends ViewRecord
         $ticket = $this->getRecord();
         $actor = auth()->user();
         $subject = User::query()->find($ticket->reporter_id);
-        return $actor !== null && app(HierarchyOverrideService::class)->can(
-            $actor, $subject, $ticket->g001_m001_unit_id, $ticket->g002_m003_item_management_id,
-        );
+        return $actor !== null && app(TicketVisibility::class)->canOverride($actor, $subject, $ticket);
     }
 
     private function nextWorkOrderApproval(): ?WorkOrderApproval

@@ -345,16 +345,18 @@ class ResourceDataExchange
         if ($model === M\WorkOrderWorkflow::class) {
             $service = app(WorkOrderWorkflowService::class);
             $scope = $data['g001_m001_unit_id'] ?? null;
-            $service->lockScope($scope);
-            if ($record && (string) $scope !== (string) $record->g001_m001_unit_id) {
+            $management = $data['g002_m003_item_management_id'] ?? null;
+            $service->lockScope($scope, $management);
+            if ($record && ((string) $scope !== (string) $record->g001_m001_unit_id
+                || (string) $management !== (string) $record->g002_m003_item_management_id)) {
                 throw ValidationException::withMessages(['g001_m001_unit_id' => 'Cakupan workflow tidak dapat dipindahkan.']);
             }
             $data['steps'] = $service->validateSteps($data['steps']);
             if (! $record) {
-                if ($model::where('g001_m001_unit_id', $scope)->where('status', 'draft')->exists()) {
+                if ($model::forScope($scope, $management)->where('status', 'draft')->exists()) {
                     throw ValidationException::withMessages(['steps' => 'Cakupan ini sudah mempunyai draft workflow.']);
                 }
-                $data += ['version' => (int) $model::where('g001_m001_unit_id', $scope)->max('version') + 1, 'status' => 'draft', 'created_by' => auth()->id()];
+                $data += ['version' => (int) $model::forScope($scope, $management)->max('version') + 1, 'status' => 'draft', 'created_by' => auth()->id()];
             }
         }
         $target = $record ?? new $model;

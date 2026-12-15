@@ -55,13 +55,35 @@ class TicketVisibility
         return $user !== null && $this->query($user)->whereKey($ticket->id)->exists();
     }
 
+    /** Scope for normal handling; configured approval roles remain independent. */
+    public function hasHandlingScope(?User $user, Ticket $ticket): bool
+    {
+        return $user && $user->is_enabled && (! $ticket->handling_scoped || $user->isAdmin()
+            || ($ticket->g002_m003_item_management_id
+                && $user->itemManagements()->whereKey($ticket->g002_m003_item_management_id)->exists()));
+    }
+
+    public function canOverride(?User $actor, ?User $subject, Ticket $ticket): bool
+    {
+        return $actor && $this->hasHandlingScope($actor, $ticket)
+            && app(HierarchyOverrideService::class)->can($actor, $subject,
+                $ticket->g001_m001_unit_id, $ticket->g002_m003_item_management_id);
+    }
+
+    public function authorizeOverride(User $actor, ?User $subject, Ticket $ticket): void
+    {
+        if (! $this->canOverride($actor, $subject, $ticket)) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['override' => 'Tidak berwenang menggantikan petugas pada pengelola tiket ini.']);
+        }
+    }
+
     public function canManage(?User $user, Ticket $ticket): bool
     {
         if (! $user || ! $user->is_enabled || ! $this->canView($user, $ticket)) {
             return false;
         }
-        return $user->isFacility()
-            || $ticket->assigned_to === $user->id
+        return ($user->isFacility() && $this->hasHandlingScope($user, $ticket))
+            || ($ticket->assigned_to === $user->id && (! $ticket->handling_scoped || TicketTeamMember::qualifiesFor($ticket, $user)))
             || (filled($ticket->g002_m003_item_management_id)
                 && $user->itemManagements()->whereKey($ticket->g002_m003_item_management_id)->exists());
     }

@@ -112,6 +112,7 @@ final class WorkOrderExecutionService
         $title = $ticket->procurementTitles()[$stage] ?? null;
 
         return $title && $actor->is_enabled
+            && ($stage !== 'staff' || app(TicketVisibility::class)->hasHandlingScope($actor, $ticket))
             && ($authority ? $authority->hasTitle($ticket, $actor, $title)
                 : app(WorkOrderWorkflowService::class)->hasActiveTitle($ticket, $actor, $title));
     }
@@ -523,6 +524,7 @@ final class WorkOrderExecutionService
                     ->where('profile.status', 'published')->where('profile.execution_qc_v4', true)
                     ->where('profile.material_procurement_v4', true)->where('profile.cash_settlement_v4', true)
                     ->where(fn ($unit) => $unit->whereNull('profile.g001_m001_unit_id')->orWhereColumn('profile.g001_m001_unit_id', 'tickets.g001_m001_unit_id'))
+                    ->where(fn ($group) => $group->whereNull('profile.g002_m003_item_management_id')->orWhereColumn('profile.g002_m003_item_management_id', 'tickets.g002_m003_item_management_id'))
                     ->where(fn ($unit) => $unit->whereNull('authority.g001_m001_unit_id')->orWhereColumn('authority.g001_m001_unit_id', 'tickets.g001_m001_unit_id'))
                     ->where(fn ($group) => $group->whereNull('authority.g002_m003_item_management_id')->orWhereColumn('authority.g002_m003_item_management_id', 'tickets.g002_m003_item_management_id'))
                     ->where(function ($stage): void {

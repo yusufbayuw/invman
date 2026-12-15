@@ -52,7 +52,7 @@ final class WorkOrderEstimateService
             && $steps->where('checkpoint', 'start')->isNotEmpty()
             && $steps->where('checkpoint', 'start')->where('status', 'rejected')->isEmpty()
             && $steps->whereNotNull('estimate_id')->where('status', 'approved')->isEmpty()
-            && ($actor->isFacility() || app(WorkOrderWorkflowService::class)->canPerform($ticket, $actor, 'assign', $authority));
+            && ((! $ticket->handling_scoped && $actor->isFacility()) || app(WorkOrderWorkflowService::class)->canPerform($ticket, $actor, 'assign', $authority));
     }
 
     public function canRecordOverride(Ticket $ticket, User $actor): bool
@@ -63,8 +63,7 @@ final class WorkOrderEstimateService
             && $steps->where('checkpoint', 'start')->isNotEmpty()
             && $steps->where('checkpoint', 'start')->where('status', 'rejected')->isEmpty()
             && $steps->whereNotNull('estimate_id')->where('status', 'approved')->isEmpty()
-            && app(HierarchyOverrideService::class)->can(
-                $actor, null, $ticket->g001_m001_unit_id, $ticket->g002_m003_item_management_id);
+            && app(TicketVisibility::class)->canOverride($actor, null, $ticket);
     }
 
     public function record(
