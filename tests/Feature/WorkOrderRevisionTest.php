@@ -34,7 +34,7 @@ class WorkOrderRevisionTest extends TestCase
 {
     use RefreshDatabase;
 
-    private function setupFlow(bool $configured = true, bool $withAsset = false, bool $ordered = false): array
+    private function setupFlow(bool $configured = true, bool $withAsset = false, bool $ordered = false, bool $requireInitial = false): array
     {
         $this->seed(RoleSeeder::class);
         $unit = G001M001Unit::query()->create(['name' => 'SMA Simulasi WO']);
@@ -76,6 +76,7 @@ class WorkOrderRevisionTest extends TestCase
             'g001_m001_unit_id' => $unit->id, 'version' => 1,
             'status' => 'published', 'published_at' => now(), 'created_by' => $manager->id,
             'assign_job_title_id' => $configured ? $managerTitle->id : null,
+            'require_initial_assessment' => $requireInitial,
             'close_job_title_id' => $managerTitle->id,
             'steps' => $steps,
         ]);
@@ -485,6 +486,91 @@ class WorkOrderRevisionTest extends TestCase
         $workflow->decide($after[2], $d['manager'], true, null);
         $workflow->decide($after[3], $d['supervisor'], true, null);
         $this->assertSame(4, $ticket->workOrderApprovals()->where('status', 'approved')->count());
+    }
+
+    public function test_required_initial_stages_follow_the_pinned_workflow_and_cannot_be_bypassed(): void
+    {
+        $d = $this->setupFlow(ordered: true, requireInitial: true);
+        $ticket = $d['ticket'];
+        $manager = $d['manager'];
+        $workflow = app(WorkOrderWorkflowService::class);
+        $handling = app(WorkOrderHandlingService::class);
+        $estimates = app(WorkOrderEstimateService::class);
+        $maintenance = app(TicketMaintenanceService::class);
+        $plan = fn () => $handling->recordPlan($ticket, $manager, 'repair', 'internal', null, null,
+            'Perbaikan sambungan panel secara internal.', 0);
+        $quote = ['execution_mode' => 'internal', 'diagnosis' => 'Panel longgar', 'amount' => '100000', 'materials' => []];
+        $first = $workflow->next($ticket, 'start');
+
+        $this->actingAs($manager);
+        $this->deny($plan);
+        $this->deny(fn () => $estimates->record($ticket, $manager, $quote, 0));
+        $this->deny(fn () => $estimates->record($ticket, $manager, $quote, 0, 'Percobaan mendahului tahapan wajib.'));
+        $this->deny(fn () => $workflow->decide($first, $d['supervisor'], false, 'Belum ditinjau.'));
+        $this->deny(fn () => $maintenance->approve($ticket, $manager, $d['technician']->id, overrideReason: 'Tidak boleh melewati tahapan wajib.'));
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        $page = Livewire::test(ViewTicket::class, ['record' => $ticket->id])
+            ->assertActionVisible('receiveWorkOrder')
+            ->assertActionHidden('handlingPlan')
+            ->assertActionHidden('recordWorkOrderEstimate')
+            ->assertActionHidden('overrideWorkOrderEstimate')
+            ->assertActionHidden('overrideApproveMaintenance')
+            ->callAction('receiveWorkOrder')->assertHasNoActionErrors()
+            ->assertActionVisible('assessWorkOrder')
+            ->assertActionHidden('handlingPlan')
+            ->callAction('assessWorkOrder', ['expected_version' => 0, 'priority' => 'normal', 'diagnosis' => 'Panel longgar setelah diperiksa.'])
+            ->assertHasNoActionErrors()
+            ->assertActionVisible('handlingPlan')
+            ->assertActionHidden('recordWorkOrderEstimate')
+            ->callAction('handlingPlan', ['plan_version' => 0, 'decision' => 'repair', 'execution_mode' => 'internal', 'reason' => 'Perbaikan sambungan panel secara internal.'])
+            ->assertHasNoActionErrors()
+            ->assertActionVisible('recordWorkOrderEstimate');
+        Livewire::actingAs($d['supervisor'])->test(ViewTicket::class, ['record' => $ticket->id])
+            ->assertActionHidden('workOrderApproval');
+        $this->actingAs($manager);
+        $page->callAction('recordWorkOrderEstimate', $quote + ['expected_version' => 0])->assertHasNoActionErrors();
+        $estimate = $estimates->current($ticket);
+        Livewire::actingAs($d['supervisor'])->test(ViewTicket::class, ['record' => $ticket->id])
+            ->assertActionVisible('workOrderApproval')
+            ->assertSee($first->label)
+            ->callAction('workOrderApproval', ['approval_id' => $first->id, 'estimate_id' => $estimate->id, 'decision' => 'approve', 'notes' => 'Sesuai estimasi.'])
+            ->assertHasNoActionErrors();
+        $second = $workflow->next($ticket, 'start');
+        Livewire::actingAs($manager)->test(ViewTicket::class, ['record' => $ticket->id])
+            ->assertActionVisible('workOrderApproval')
+            ->assertActionHidden('approveMaintenance')
+            ->assertActionHidden('overrideApproveMaintenance')
+            ->callAction('workOrderApproval', ['approval_id' => $second->id, 'decision' => 'approve', 'notes' => 'Siap ditugaskan.'])
+            ->assertHasNoActionErrors()
+            ->assertActionVisible('approveMaintenance');
+        $this->assertSame(2, $ticket->workOrderApprovals()->where('checkpoint', 'start')->where('status', 'approved')->count());
+    }
+
+    public function test_required_initial_stage_can_be_recovered_without_impersonation_and_skips_optional_estimate(): void
+    {
+        $d = $this->setupFlow(requireInitial: true);
+        $ticket = $d['ticket'];
+        $intake = app(WorkOrderIntakeService::class);
+        $intake->receive($ticket, $d['manager']);
+        $replacement = User::factory()->create();
+        $replacement->assignRole(config('role.fasilitas'));
+        WorkOrderAssignment::query()->create([
+            'user_id' => $replacement->id, 'work_order_job_title_id' => $d['assignment']->work_order_job_title_id,
+            'g001_m001_unit_id' => $d['unit']->id,
+        ]);
+        $assessment = ['priority' => 'normal', 'diagnosis' => 'Temuan pemeriksaan cukup jelas.'];
+        $this->deny(fn () => $intake->assess($ticket, $replacement, 0, $assessment));
+        $d['assignment']->update(['is_active' => false]);
+        $intake->assess($ticket, $replacement, 0, $assessment);
+        $this->assertSame($d['manager']->id, $ticket->workOrderIntake()->sole()->received_by);
+        $this->assertSame($replacement->id, $ticket->workOrderAssessments()->sole()->recorded_by);
+        $this->assertDatabaseHas('ticket_events', ['ticket_id' => $ticket->id, 'actor_id' => $replacement->id, 'action' => 'work_order_assessment_recorded']);
+        app(WorkOrderHandlingService::class)->recordPlan($ticket, $replacement, 'repair', 'internal', null, null, 'Perbaikan ringan tanpa estimasi persetujuan.', 0);
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        Livewire::actingAs($replacement)->test(ViewTicket::class, ['record' => $ticket->id])
+            ->assertActionHidden('recordWorkOrderEstimate')->assertActionHidden('overrideWorkOrderEstimate');
+        $this->assertFalse(app(WorkOrderEstimateService::class)->canRecord($ticket->fresh(), $replacement));
+        $this->assertTrue(app(WorkOrderWorkflowService::class)->canDecide(app(WorkOrderWorkflowService::class)->next($ticket, 'start'), $d['supervisor']));
     }
 
     public function test_staff_receive_and_assess_in_filament_with_append_only_versions(): void

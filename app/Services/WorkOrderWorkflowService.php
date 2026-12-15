@@ -15,14 +15,20 @@ use Illuminate\Validation\ValidationException;
 
 final class WorkOrderWorkflowService
 {
-    public function current(?int $unitId): ?WorkOrderWorkflow
+    public function current(?int $unitId, ?int $managementId = null): ?WorkOrderWorkflow
     {
-        return WorkOrderWorkflow::query()->where('status', 'published')
-            ->where(function ($query) use ($unitId): void {
-                $query->where('g001_m001_unit_id', $unitId);
-            })->orderByDesc('version')->first()
-            ?? WorkOrderWorkflow::query()->where('status', 'published')
-                ->whereNull('g001_m001_unit_id')->orderByDesc('version')->first();
+        // Group-specific rules win over generic rules; within a group, unit-specific wins.
+        $scopes = $managementId ? [[$unitId, $managementId], [null, $managementId], [$unitId, null], [null, null]]
+            : [[$unitId, null], [null, null]];
+        foreach ($scopes as [$unit, $group]) {
+            $workflow = WorkOrderWorkflow::query()->forScope($unit, $group)
+                ->where('status', 'published')->orderByDesc('version')->first();
+            if ($workflow) {
+                return $workflow;
+            }
+        }
+
+        return null;
     }
 
     public function validateSteps(array $steps): array
@@ -67,8 +73,11 @@ final class WorkOrderWorkflowService
     }
 
     /** Both creation and publication serialize on the same stable scope row. */
-    public function lockScope(?int $unitId): void
+    public function lockScope(?int $unitId, ?int $managementId = null): void
     {
+        if ($managementId) {
+            \App\Models\G002M003ItemManagement::query()->lockForUpdate()->findOrFail($managementId);
+        }
         if ($unitId) {
             G001M001Unit::query()->lockForUpdate()->findOrFail($unitId);
         } else {
@@ -85,8 +94,10 @@ final class WorkOrderWorkflowService
             abort(403);
         }
         DB::transaction(function () use ($workflow, $actor): void {
-            $scope = WorkOrderWorkflow::query()->findOrFail($workflow->id)->g001_m001_unit_id;
-            $this->lockScope($scope);
+            $draft = WorkOrderWorkflow::query()->findOrFail($workflow->id);
+            $scope = $draft->g001_m001_unit_id;
+            $management = $draft->g002_m003_item_management_id;
+            $this->lockScope($scope, $management);
             $authority = WorkOrderAuthoritySnapshot::lock([$actor->id]);
             $actor = $authority->user($actor->id);
             abort_unless($actor->is_enabled && $actor->isAdmin(), 403);
@@ -95,11 +106,20 @@ final class WorkOrderWorkflowService
                 throw ValidationException::withMessages(['workflow' => 'Hanya draft yang dapat dipublikasikan.']);
             }
             if ($locked->g001_m001_unit_id !== $scope
-                || WorkOrderWorkflow::query()->where('g001_m001_unit_id', $scope)
+                || $locked->g002_m003_item_management_id !== $management
+                || WorkOrderWorkflow::query()->forScope($scope, $management)
                     ->where('status', 'published')->where('version', '>=', $locked->version)->exists()) {
                 throw ValidationException::withMessages(['workflow' => 'Draft sudah usang atau versi cakupan ini telah dipublikasikan.']);
             }
             $steps = $this->validateSteps($locked->steps ?? []);
+            if ($management && ! $locked->management->users()->where('is_enabled', true)->exists()) {
+                throw ValidationException::withMessages(['workflow' => 'Pengelola belum memiliki anggota aktif.']);
+            }
+
+            if ($locked->require_initial_assessment && ! $locked->assign_job_title_id) {
+                throw ValidationException::withMessages(['assign_job_title_id' => 'Penilaian awal wajib memerlukan jabatan penugasan yang aktif.']);
+            }
+
             $procurementTitles = $locked->procurementTitles();
             if ($locked->budget_backlog_v4 && ! $locked->execution_qc_v4) {
                 throw ValidationException::withMessages(['workflow' => 'Backlog RKA V4 memerlukan pemeriksaan hasil V4.']);
@@ -131,7 +151,11 @@ final class WorkOrderWorkflowService
                         if ($locked->g001_m001_unit_id) {
                             $query->orWhere('g001_m001_unit_id', $locked->g001_m001_unit_id);
                         }
-                    });
+                    })->when($management, fn ($query) => $query->where(fn ($group) => $group
+                        ->whereNull('g002_m003_item_management_id')->orWhere('g002_m003_item_management_id', $management)));
+                if ($management && in_array((int) $titleId, [(int) $locked->assign_job_title_id, (int) $locked->close_job_title_id], true)) {
+                    $eligible->whereHas('user.itemManagements', fn ($groups) => $groups->whereKey($management));
+                }
                 if ($procurementTitles && in_array((int) $titleId, [$procurementTitles['supervisor'], $procurementTitles['manager']], true)) {
                     $actorIds = $eligible->distinct()->limit(2)->pluck('user_id')->all();
                     $purchaseActors = array_merge($purchaseActors, $actorIds);
@@ -155,12 +179,12 @@ final class WorkOrderWorkflowService
         }, 3);
     }
 
-    public function snapshot(Ticket $ticket): void
+    public function snapshot(Ticket $ticket, ?WorkOrderWorkflow $workflow = null): void
     {
         if (! $ticket->usesAdvancedWorkflow() || $ticket->workOrderApprovalHistory()->exists()) {
             return;
         }
-        $workflow = $this->current($ticket->g001_m001_unit_id);
+        $workflow ??= $this->current($ticket->g001_m001_unit_id, $ticket->g002_m003_item_management_id);
         if (! $workflow) {
             return;
         }
@@ -244,7 +268,7 @@ final class WorkOrderWorkflowService
         if (! app(ModuleManager::class)->enabled('work_orders') || ! $user->is_enabled || $approval->status !== 'pending' || $approval->superseded_at) {
             return false;
         }
-        if ($approval->checkpoint === 'start' && ! $this->startDecisionReady($approval->ticket)) {
+        if ($approval->checkpoint === 'start' && ! $this->startStepReady($approval)) {
             return false;
         }
         if ($approval->checkpoint === 'final'
@@ -280,10 +304,7 @@ final class WorkOrderWorkflowService
         }
         $subjectId = $approval->target_user_id ?: ($approval->candidate_user_ids[0] ?? null);
         $subject = $subjectId ? User::query()->find($subjectId) : null;
-        return app(HierarchyOverrideService::class)->can(
-            $user, $subject, $approval->ticket->g001_m001_unit_id,
-            $approval->ticket->g002_m003_item_management_id,
-        );
+        return app(TicketVisibility::class)->canOverride($user, $subject, $approval->ticket);
     }
 
     private function hasPendingDecision(WorkOrderApproval $approval): bool
@@ -292,7 +313,7 @@ final class WorkOrderWorkflowService
             return false;
         }
         $ticket = $approval->ticket;
-        if (($approval->checkpoint === 'start' && ! $this->startDecisionReady($ticket))
+        if (($approval->checkpoint === 'start' && ! $this->startStepReady($approval))
             || ($approval->checkpoint === 'final'
                 && ! (($this->repairFinalReady($ticket))
                     || $this->nonRepairFinalReady($ticket)))) {
@@ -310,9 +331,21 @@ final class WorkOrderWorkflowService
             && (! $ticket->executionQcEnabled() || $ticket->maintenance->execution_acknowledged_at);
     }
 
+    private function startStepReady(WorkOrderApproval $approval): bool
+    {
+        $ticket = $approval->ticket;
+        if (! $this->startDecisionReady($ticket)) {
+            return false;
+        }
+        $estimates = app(WorkOrderEstimateService::class);
+
+        return ! $this->requiresInitialAssessment($ticket) || ! $estimates->requiresEstimate($approval)
+            || $estimates->current($ticket, revision: $approval->revision) !== null;
+    }
+
     private function startDecisionReady(Ticket $ticket): bool
     {
-        return $ticket->status === 'open' && ($ticket->handlingPlan?->decision !== 'defer'
+        return $this->initialPlanReady($ticket) && $ticket->status === 'open' && ($ticket->handlingPlan?->decision !== 'defer'
             || ! $ticket->workOrderRevisions()->where('target', 'plan')->exists());
     }
 
@@ -342,9 +375,7 @@ final class WorkOrderWorkflowService
                 if ($this->isProcurementStartStep($locked) || ! $this->hasPendingDecision($locked)) {
                     throw ValidationException::withMessages(['approval' => 'Tahap approval sudah berubah atau tidak aktif.']);
                 }
-                app(HierarchyOverrideService::class)->authorize(
-                    $user, $subject, $ticket->g001_m001_unit_id, $ticket->g002_m003_item_management_id,
-                );
+                app(TicketVisibility::class)->authorizeOverride($user, $subject, $ticket);
             } elseif (! $this->canDecide($locked, $user, $authority)) {
                 throw ValidationException::withMessages(['approval' => 'Tidak berwenang atau bukan tahap persetujuan yang aktif.']);
             }
@@ -420,17 +451,13 @@ final class WorkOrderWorkflowService
 
     public function assertReady(Ticket $ticket, string $checkpoint): void
     {
-        if ($checkpoint === 'start' && $ticket->procurement_workflow_id !== null) {
-            $titles = $this->procurementStartTitles($ticket);
-            $steps = $ticket->workOrderApprovals()->where('checkpoint', 'start')->where('resolver', 'job_title')
-                ->where('work_order_workflow_id', $ticket->procurement_workflow_id)
-                ->whereIn('job_title_id', $titles)->orderBy('sequence')->lockForUpdate()->get();
-            if ($titles === [] || $steps->pluck('job_title_id')->map(fn ($id) => (int) $id)->all() !== $titles
-                || $steps->contains(fn (WorkOrderApproval $step): bool => $step->status !== 'approved' || ! $step->decided_by)
-                || $steps[0]->decided_by === $steps[1]->decided_by) {
-                throw ValidationException::withMessages(['approval' =>
-                    'Penugasan V4 memerlukan persetujuan awal dari supervisor dan manajer yang berbeda.']);
-            }
+        if ($checkpoint === 'start' && ! $this->initialPlanReady($ticket)) {
+            throw ValidationException::withMessages(['approval' => 'Lengkapi penerimaan, penilaian awal dan keputusan penanganan sebelum penugasan.']);
+        }
+
+        if ($checkpoint === 'start' && ! $this->procurementStartReady($ticket, lock: true)) {
+            throw ValidationException::withMessages(['approval' =>
+                'Penugasan V4 memerlukan persetujuan awal dari supervisor dan manajer yang berbeda.']);
         }
 
         if ($ticket->workOrderApprovals()->where('checkpoint', $checkpoint)->where('status', 'rejected')->exists()
@@ -695,6 +722,51 @@ final class WorkOrderWorkflowService
         return hash('sha256', json_encode($ids));
     }
 
+    /** Optional stages are defined by the immutable workflow version attached to this ticket. */
+    public function requiresInitialAssessment(Ticket $ticket): bool
+    {
+        return $ticket->usesAdvancedWorkflow() && (bool) $this->ticketWorkflow($ticket)?->require_initial_assessment;
+    }
+
+    public function initialAssessmentReady(Ticket $ticket): bool
+    {
+        return ! $this->requiresInitialAssessment($ticket)
+            || ($ticket->workOrderIntake()->exists() && $ticket->workOrderAssessments()->exists());
+    }
+
+    public function initialPlanReady(Ticket $ticket): bool
+    {
+        return $this->initialAssessmentReady($ticket)
+            && (! $this->requiresInitialAssessment($ticket) || $ticket->handlingPlan()->exists());
+    }
+
+    public function checkpointReady(Ticket $ticket, string $checkpoint): bool
+    {
+        if ($checkpoint === 'start' && (! $this->initialPlanReady($ticket) || ! $this->procurementStartReady($ticket))) {
+            return false;
+        }
+
+        return ! $ticket->workOrderApprovals()->where('checkpoint', $checkpoint)
+            ->whereIn('status', ['pending', 'rejected'])->exists();
+    }
+
+    private function procurementStartReady(Ticket $ticket, bool $lock = false): bool
+    {
+        if ($ticket->procurement_workflow_id === null) {
+            return true;
+        }
+
+        $titles = $this->procurementStartTitles($ticket);
+        $steps = $ticket->workOrderApprovals()->where('checkpoint', 'start')->where('resolver', 'job_title')
+            ->where('work_order_workflow_id', $ticket->procurement_workflow_id)
+            ->whereIn('job_title_id', $titles)->orderBy('sequence')
+            ->when($lock, fn ($query) => $query->lockForUpdate())->get();
+
+        return $titles !== [] && $steps->pluck('job_title_id')->map(fn ($id) => (int) $id)->all() === $titles
+            && ! $steps->contains(fn (WorkOrderApproval $step): bool => $step->status !== 'approved' || ! $step->decided_by)
+            && $steps[0]->decided_by !== $steps[1]->decided_by;
+    }
+
     public function configuredDispositionAuthority(Ticket $ticket): bool
     {
         return (bool) $this->ticketWorkflow($ticket)?->assign_job_title_id;
@@ -714,10 +786,13 @@ final class WorkOrderWorkflowService
             || ($action === 'close' && (int) $user->id === (int) $ticket->assigned_to)) {
             return false;
         }
+        if (! app(TicketVisibility::class)->hasHandlingScope($user, $ticket)) {
+            return false;
+        }
         $workflow = $this->ticketWorkflow($ticket);
         $titleId = $action === 'assign' ? $workflow?->assign_job_title_id : $workflow?->close_job_title_id;
         if (! $titleId) {
-            return ! $requireConfigured && $user->isFacility();
+            return ! $requireConfigured && ($ticket->handling_scoped || $user->isFacility());
         }
 
         return $user->is_enabled && $user->id !== $ticket->reporter_id

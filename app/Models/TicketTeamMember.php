@@ -167,6 +167,11 @@ class TicketTeamMember extends Model
             || (int) $ticket->reporter_id === (int) $technician->id) {
             return false;
         }
+        if ($ticket->handling_scoped) {
+            return $technician->itemManagements()->whereKey($ticket->g002_m003_item_management_id)->exists()
+                || self::query()->where('user_id', $technician->id)->where('is_active', true)
+                    ->where('g002_m003_item_management_id', $ticket->g002_m003_item_management_id)->exists();
+        }
         // Existing asset managers and facility roles continue to work without
         // requiring retrospective membership records.
         if ($technician->isFacility()

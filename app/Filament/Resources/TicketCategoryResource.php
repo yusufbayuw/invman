@@ -53,6 +53,11 @@ class TicketCategoryResource extends Resource
                 Forms\Components\Toggle::make('reporting_enabled')
                     ->label('Tampilkan sebagai pilihan di form laporan')->default(true)->live()
                     ->helperText('Jika mati, kategori tidak ditawarkan pada form laporan baru; tiket lama tetap mempertahankan kategorinya.'),
+                Forms\Components\Select::make('default_management_id')
+                    ->label('Pengelola default')
+                    ->relationship('defaultManagement', 'name')->searchable()->preload()
+                    ->exists('g002_m003_item_management', 'id')
+                    ->helperText('Opsional. Aset yang dipilih selalu menentukan pengelola jika sudah memiliki pengelola. Jika tidak, laporan baru memakai kelompok ini. Kosong = penanganan lama/triase Fasilitas. Atur anggota dan alur persetujuan pengelola sebelum mengaktifkan routing. Tiket lama tidak berubah.'),
                 Forms\Components\Placeholder::make('category_impact')
                     ->label('Dampak pilihan')
                     ->content(fn (Forms\Get $get): string => ! $get('is_active')
@@ -73,6 +78,7 @@ class TicketCategoryResource extends Resource
             Tables\Columns\TextColumn::make('slug')->label('Kode')->searchable(),
             Tables\Columns\IconColumn::make('is_active')->label('Aktif')->boolean(),
             Tables\Columns\IconColumn::make('reporting_enabled')->label('Form laporan')->boolean(),
+            Tables\Columns\TextColumn::make('defaultManagement.name')->label('Pengelola default')->placeholder('Triase / aset')->searchable(),
             Tables\Columns\TextColumn::make('tickets_count')->counts('tickets')->label('Jumlah Tiket'),
         ])->actions([Tables\Actions\EditAction::make()])->bulkActions([]);
     }

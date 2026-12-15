@@ -57,9 +57,12 @@ class ListTickets extends ListRecords
             $tabs['team'] = Tab::make('Tugas Tim Saya')
                 ->modifyQueryUsing(fn (Builder $query) => $query->whereIn('assigned_to', $subordinates));
         }
-        if ($user?->isFacility()) {
+        if ($user?->isFacility() || $user?->isAssetManager()) {
             $tabs['approval'] = Tab::make('Tiket Perlu Ditinjau')
-                ->modifyQueryUsing(fn (Builder $query) => $query->where('status', 'open'));
+                ->modifyQueryUsing(fn (Builder $query) => $query->where('status', 'open')
+                    ->when(! $user->isAdmin(), fn (Builder $q) => $q->where(fn (Builder $scope) => $scope
+                        ->when($user->isFacility(), fn (Builder $legacy) => $legacy->where('handling_scoped', false))
+                        ->orWhereIn('g002_m003_item_management_id', $user->itemManagements()->pluck('g002_m003_item_management.id')))));
         }
 
         return $tabs;
