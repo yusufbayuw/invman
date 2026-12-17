@@ -12,6 +12,16 @@ class CreateTicket extends CreateRecord
 {
     protected static string $resource = TicketResource::class;
 
+    protected function getCreateFormAction(): Action
+    {
+        return parent::getCreateFormAction()->label('Kirim Laporan');
+    }
+
+    protected function getCreatedNotificationTitle(): ?string
+    {
+        return 'Laporan kerusakan berhasil dikirim';
+    }
+
     protected function getCancelFormAction(): Action
     {
         return parent::getCancelFormAction()->url(TicketResource::getUrl('index'));
