@@ -142,10 +142,12 @@ class RoleDashboardTest extends TestCase
         $reporter = $this->user(config('role.sarpras'));
         $other = $this->user(config('role.sarpras'));
         $own = $this->ticket($reporter, 'LAPORAN SAYA');
+        $own->update(['reported_urgency' => 'emergency']);
         $foreign = $this->ticket($other, 'LAPORAN RAHASIA');
         $closed = $this->ticket($reporter, 'LAPORAN SELESAI', 'closed');
         Livewire::actingAs($reporter)->test(TicketAttentionWidget::class)
-            ->assertCanSeeTableRecords([$own])->assertCanNotSeeTableRecords([$foreign, $closed]);
+            ->assertCanSeeTableRecords([$own])->assertCanNotSeeTableRecords([$foreign, $closed])
+            ->assertSee('Urgensi Pelapor: Darurat');
         Livewire::actingAs($this->user(config('role.fasilitas')))->test(TicketAttentionWidget::class)
             ->assertCanSeeTableRecords([$own, $foreign])->assertCanNotSeeTableRecords([$closed]);
     }
