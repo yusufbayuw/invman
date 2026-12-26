@@ -150,6 +150,7 @@ class G003M006RoomResource extends Resource
                     ->default('Tersedia'),
                 Forms\Components\FileUpload::make('photo')
                     ->directory('room-photos')
+                    ->hintAction(\App\Filament\Support\RecordFilePreview::hint('room', 'photo'))
                     ->label('Foto Ruangan')
                     ->image()
                     ->columnSpanFull(),

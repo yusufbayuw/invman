@@ -1,5 +1,7 @@
 # Laravel 12 security upgrade — 13 October 2026
 
+> Historical record: this October 2026 upgrade retained PHP 8.2 at the time. The December 2026 security remediation supersedes that minimum; see [current requirements](../README.md) for PHP 8.3+ and staging checks.
+
 ## Summary
 
 - Upgrade the InvMan framework from Laravel 11.57.0 to **Laravel 12.69.3**, retaining PHP **8.2** as the minimum supported platform and Filament **3.3.57**.

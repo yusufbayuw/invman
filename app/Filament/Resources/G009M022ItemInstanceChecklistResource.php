@@ -87,7 +87,8 @@ class G009M022ItemInstanceChecklistResource extends Resource
                             ->label('Foto Kondisi')
                             ->image()
                             ->imageEditor()
-                            ->directory('item-checklists'),
+                            ->directory('item-checklists')
+                            ->hintAction(\App\Filament\Support\RecordFilePreview::hint('item-checklist', 'photo')),
                         Forms\Components\Textarea::make('notes')
                             ->label('Catatan Pemeriksaan')
                             ->placeholder('Tuliskan temuan atau tindak lanjut yang diperlukan.')
@@ -241,6 +242,8 @@ class G009M022ItemInstanceChecklistResource extends Resource
                         Forms\Components\FileUpload::make('photoUpload')
                             ->label('Foto Barang')
                             ->default(fn ($record) => $record->photo)
+                            ->hintAction(\App\Filament\Support\RecordFilePreview::hint('item-checklist', 'photo'))
+                            ->directory('item-checklists')
                             ->image(),
                     ])
                     ->action(function (array $data, G009M022ItemInstanceChecklist $record): void {

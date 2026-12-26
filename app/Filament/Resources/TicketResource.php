@@ -534,34 +534,13 @@ class TicketResource extends Resource
                 ])->columns(2),
             ])->visible(fn (Ticket $record): bool => $record->visibleAssets()->exists())->collapsible(),
             Infolists\Components\Section::make('Percakapan')
-                ->visible(fn (Ticket $record): bool => $record->visibleComments()->exists())->schema([
-                Infolists\Components\RepeatableEntry::make('visibleComments')
-                    ->label('Komentar')->schema([
-                        Infolists\Components\TextEntry::make('author.name')->label('Penulis'),
-                        Infolists\Components\TextEntry::make('created_at')->dateTime('d M Y H:i')->label('Waktu'),
-                        Infolists\Components\TextEntry::make('body')->label('Isi')->columnSpanFull(),
-                        Infolists\Components\IconEntry::make('is_internal')->label('Internal')->boolean(),
-                        // Native Filament entries render each upload beside the comment
-                        // to which it belongs. The viewer uses the authorized attachment route.
-                        Infolists\Components\RepeatableEntry::make('attachments')
-                            ->label('Foto / dokumen komentar')
-                            ->visible(fn (\App\Models\TicketComment $record): bool => $record->attachments()->exists())
-                            ->schema([
-                                Infolists\Components\ImageEntry::make('image_url')
-                                    ->label('Foto')->height(120)->square()
-                                    ->url(fn (\App\Models\TicketAttachment $record): string => $record->preview_url)
-                                    ->visible(fn (Infolists\Components\ImageEntry $component): bool => filled($component->getState())),
-                                Infolists\Components\TextEntry::make('original_name')
-                                    ->label('Lampiran')->formatStateUsing(fn (\App\Models\TicketAttachment $record): string => static::attachmentLabel($record))
-                                    ->url(fn (\App\Models\TicketAttachment $record): string => $record->preview_url),
-                                Infolists\Components\TextEntry::make('download_url')
-                                    ->label('Unduh')
-                                    ->formatStateUsing(fn (): string => 'Unduh file')
-                                    ->url(fn (\App\Models\TicketAttachment $record): string => $record->download_url)
-                                    ->openUrlInNewTab(),
-                            ])->columns(3)->columnSpanFull(),
-                    ])->columns(2),
-            ])->collapsible(),
+                ->visible(fn (Ticket $record): bool => $record->visibleComments()->exists())
+                ->schema([
+                    Infolists\Components\ViewEntry::make('conversation')
+                        ->hiddenLabel()
+                        ->view('filament.components.ticket-conversation')
+                        ->columnSpanFull(),
+                ])->collapsible(),
             Infolists\Components\Section::make('Lampiran laporan')
                 ->visible(fn (Ticket $record): bool => $record->visibleAttachments()->whereNull('ticket_comment_id')->exists())
                 ->schema([

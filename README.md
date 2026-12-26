@@ -46,7 +46,7 @@ Penyerahan khusus hanya tersedia sesuai izin dan memerlukan alasan; bukti tidak 
 
 ## Teknologi dan persyaratan
 
-- **Backend:** PHP **8.2+**, Laravel **12**, Composer 2.
+- **Backend:** PHP **8.3+**, Laravel **12**, Composer 2. PHP 8.2 tidak lagi didukung karena versi OpenSpout yang diperbaiki memerlukan PHP 8.3 atau lebih baru. Sebelum upgrade, verifikasi versi PHP CLI, PHP-FPM, queue worker, scheduler, dan Reverb (jika aktif) pada staging.
 - **Panel:** Filament **3**, Filament Shield, Laravel Livewire.
 - **Frontend:** Vite, Tailwind CSS 3, **Node.js 22** dan npm (versi Node yang dipakai CI).
 - **Database:** MySQL **8.0** untuk target produksi yang diuji CI; SQLite digunakan dalam pengujian dan dapat dipakai untuk pengembangan.
