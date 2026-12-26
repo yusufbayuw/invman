@@ -18,7 +18,7 @@ class DashboardPracticalActionsTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_admin_facility_and_sarpras_have_three_practical_actions_before_monitoring_links(): void
+    public function test_admin_facility_and_sarpras_have_one_primary_loan_action_and_secondary_multi_asset(): void
     {
         $this->seed(RoleSeeder::class);
         Filament::setCurrentPanel(Filament::getPanel('admin'));
@@ -28,9 +28,13 @@ class DashboardPracticalActionsTest extends TestCase
             $user->assignRole($role);
             $this->actingAs($user);
             $links = collect(app(DashboardShortcuts::class)->shortcuts())->where('featured', true)->values();
-            $this->assertSame(['Pinjaman Cepat', 'Pinjaman Multi-aset', 'Laporan Kerusakan'], $links->pluck('label')->all());
-            $this->assertSame([PeminjamanCepat::getUrl(), AjukanPeminjaman::getUrl(), TicketResource::getUrl('create')], $links->pluck('url')->all());
-            $this->get('/admin')->assertOk()->assertSeeInOrder(['Tindakan Cepat', 'Pinjaman Cepat', 'Pinjaman Multi-aset', 'Laporan Kerusakan', 'Pantau &amp; Tindak Lanjut'], false);
+            $this->assertSame(['Ajukan Peminjaman', 'Laporan Kerusakan'], $links->pluck('label')->all());
+            $this->assertSame([PeminjamanCepat::getUrl(), TicketResource::getUrl('create')], $links->pluck('url')->all());
+            $secondary = collect(app(DashboardShortcuts::class)->shortcuts())->where('group', 'secondary')->sole();
+            $this->assertSame(AjukanPeminjaman::getUrl(), $secondary['url']);
+            $this->get('/admin')->assertOk()->assertSee('Tindakan Cepat')->assertSee('Pantau &amp; Riwayat', false)
+                ->assertSee('Opsi Lanjutan')->assertSee('Pengajuan Multi-aset');
+            $this->assertSame($role !== config('role.sarpras'), app(DashboardShortcuts::class)->prioritizesQueue());
         }
     }
 

@@ -30,6 +30,7 @@ class TicketAttentionWidget extends TableWidget
         $user = auth()->user();
         $technicianOnly = $user && ! $user->isFacility() && ! $user->isSarpras() && ! $user->isAssetManager()
             && $user->ticketTeamMember()->where('is_active', true)->exists();
+        $prioritize = $user && ($user->isFacility() || $user->isAssetManager());
         $hasApprovals = $user && app(WorkOrderWorkflowService::class)
             ->scopeEligibleCandidates(WorkOrderApproval::query(), $user)->exists();
         // Reuse the resource's visibility boundary; never expand scope for a dashboard.
@@ -45,15 +46,17 @@ class TicketAttentionWidget extends TableWidget
             ->heading($technicianOnly && ! $hasApprovals ? 'Pekerjaan Saya' : 'Tiket yang Perlu Perhatian')
             ->description($technicianOnly
                 ? 'Buka tugas untuk menerima pekerjaan, menambahkan dokumentasi, atau mengirim hasil.'
-                : 'Laporan aktif dalam kewenangan Anda.'.($user?->isFacility() ? ' Filter unit hanya berlaku pada daftar tiket ini.' : ' Buka tiket untuk melihat tindak lanjut yang tersedia.'))
+                : ($prioritize ? 'Prioritas perhatian: kritis, darurat pelapor, terlambat, tinggi, lalu mendesak. ' : '').'Laporan aktif dalam kewenangan Anda.'.($user?->isFacility() ? ' Filter unit hanya berlaku pada daftar tiket ini.' : ' Buka tiket untuk melihat tindak lanjut yang tersedia.'))
             ->query($query)
-            ->defaultSort('updated_at', 'desc')
+            ->defaultSort($prioritize ? fn (Builder $query): Builder => $this->sortByAttention($query) : 'updated_at', 'desc')
             ->columns([
                 Tables\Columns\Layout\Split::make([
                     Tables\Columns\TextColumn::make('number')->label('Tiket')->searchable()
                         ->description(fn (Ticket $record): string => $record->title
                             .(in_array($record->reported_urgency, ['urgent', 'emergency'], true)
-                                ? ' · Urgensi Pelapor: '.TicketResource::REPORTED_URGENCY_LABELS[$record->reported_urgency] : ''))->wrap(),
+                                ? ' · Urgensi Pelapor: '.TicketResource::REPORTED_URGENCY_LABELS[$record->reported_urgency] : '')
+                            .(in_array($record->priority, ['critical', 'high'], true)
+                                ? ' · Prioritas Penanganan: '.TicketResource::PRIORITY_LABELS[$record->priority] : ''))->wrap(),
                     Tables\Columns\TextColumn::make('status')->label('Tahap')->badge()
                         ->wrap()
                         ->color(fn (Ticket $record): string => match ($record->status) {
@@ -73,10 +76,8 @@ class TicketAttentionWidget extends TableWidget
                         ->hidden($technicianOnly),
                     Tables\Columns\TextColumn::make('maintenance.resolution_due_at')->label('Batas penyelesaian')
                         ->dateTime('d M Y H:i')->placeholder('—')
-                        ->color(fn (Ticket $record): string => $record->maintenance?->resolution_due_at?->isPast()
-                            && $record->status !== 'resolved' ? 'danger' : 'gray')
-                        ->description(fn (Ticket $record): ?string => $record->maintenance?->resolution_due_at?->isPast()
-                            && $record->status !== 'resolved' ? 'Terlambat' : null),
+                        ->color(fn (Ticket $record): string => $this->isOverdue($record) ? 'danger' : 'gray')
+                        ->description(fn (Ticket $record): ?string => $this->isOverdue($record) ? 'Pekerjaan terlambat' : null),
                 ])->from('xl'),
             ])
             ->filters([
@@ -108,5 +109,33 @@ class TicketAttentionWidget extends TableWidget
     {
         return TicketResource::canView($record) && TugasTeknisi::canAccess()
             && (TugasTeknisi::mayAccept($record) || TugasTeknisi::mayWork($record));
+    }
+
+    private function sortByAttention(Builder $query): Builder
+    {
+        // Correlated one-to-one maintenance lookup preserves the scoped ticket
+        // query and avoids duplicate rows at pagination or unit-filter boundaries.
+        $due = 'SELECT resolution_due_at FROM ticket_maintenance_cases WHERE ticket_id = tickets.id';
+        $overdue = 'EXISTS (SELECT 1 FROM ticket_maintenance_cases WHERE ticket_id = tickets.id AND work_finished_at IS NULL AND resolution_due_at < ?)';
+
+        return $query->orderByRaw(
+            "CASE
+                WHEN tickets.priority = 'critical' AND tickets.status <> 'resolved' THEN 0
+                WHEN tickets.reported_urgency = 'emergency' AND tickets.status IN ('open', 'reopened') THEN 1
+                WHEN tickets.status <> 'resolved' AND {$overdue} THEN 2
+                WHEN tickets.priority = 'high' AND tickets.status <> 'resolved' THEN 3
+                WHEN tickets.reported_urgency = 'urgent' AND tickets.status IN ('open', 'reopened') THEN 4
+                ELSE 5 END", [now()],
+        )->orderByRaw("CASE WHEN ({$due}) IS NULL THEN 1 ELSE 0 END")
+            ->orderByRaw("({$due}) ASC")
+            ->orderByDesc('tickets.updated_at')
+            ->orderBy('tickets.id');
+    }
+
+    private function isOverdue(Ticket $record): bool
+    {
+        return $record->status !== 'resolved'
+            && $record->maintenance?->work_finished_at === null
+            && $record->maintenance?->resolution_due_at?->isPast() === true;
     }
 }

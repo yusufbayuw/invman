@@ -7,6 +7,7 @@ use App\Filament\Pages\RingkasanPeminjaman;
 use App\Filament\Pages\SemuaMenu;
 use App\Filament\Pages\TugasTeknisi;
 use App\Filament\Resources\TicketResource;
+use App\Filament\Resources\TicketResource\Pages\ListTickets;
 use App\Filament\Widgets\DashboardShortcuts;
 use App\Filament\Widgets\QuickActionsWidget;
 use App\Filament\Widgets\TechnicianTaskStats;
@@ -298,6 +299,84 @@ class RoleDashboardTest extends TestCase
         Livewire::test(TicketAttentionWidget::class)->assertTableActionHidden('work', $own);
         $technician->ticketTeamMember->update(['is_active' => false]);
         Livewire::actingAs($technician)->test(TicketAttentionWidget::class)->assertTableActionHidden('work', $own);
+    }
+
+    public function test_guided_tab_defaults_and_explicit_tabs_never_widen_scope(): void
+    {
+        $reporter = $this->user(config('role.sarpras'));
+        $other = $this->user(config('role.sarpras'));
+        $own = $this->ticket($reporter, 'Laporan sendiri');
+        $foreign = $this->ticket($other, 'Laporan lain');
+        $tech = $this->technician();
+        $assigned = $this->workTicket($tech);
+        Livewire::actingAs($reporter)->test(ListTickets::class)
+            ->assertSet('activeTab', 'reported')->assertCanSeeTableRecords([$own])
+            ->assertCanNotSeeTableRecords([$foreign])->set('activeTab', 'team')
+            ->assertSet('activeTab', 'all')->assertCanNotSeeTableRecords([$foreign]);
+        Livewire::actingAs($tech)->test(ListTickets::class)->assertSet('activeTab', 'mine')
+            ->assertCanSeeTableRecords([$assigned])->assertCanNotSeeTableRecords([$foreign]);
+        $handler = $this->user(config('role.fasilitas'));
+        Livewire::actingAs($handler)->test(ListTickets::class)->assertSet('activeTab', 'approval')
+            ->assertCanNotSeeTableRecords([$assigned])->set('activeTab', 'all')
+            ->assertCanSeeTableRecords([$assigned]);
+        $this->get(TicketResource::getUrl(parameters: ['activeTab' => 'all']))
+            ->assertOk()->assertSee($assigned->number);
+        $this->get(TicketResource::getUrl(parameters: ['activeTab' => 'invalid']))
+            ->assertOk()->assertSee($own->number);
+        $tech->assignRole(config('role.fasilitas'));
+        Livewire::actingAs($tech)->test(ListTickets::class)->assertSet('activeTab', 'approval')
+            ->set('activeTab', 'mine')->assertCanSeeTableRecords([$assigned]);
+    }
+
+    public function test_attention_sort_is_database_ranked_before_pagination_and_does_not_change_priority(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $reporter = $this->user(config('role.sarpras'));
+        $make = function (string $label, string $status = 'open', string $priority = 'normal', string $urgency = 'normal', ?int $due = null, bool $finished = false) use ($reporter): Ticket {
+            $ticket = $this->ticket($reporter, $label, $status);
+            $ticket->forceFill(['priority' => $priority, 'reported_urgency' => $urgency,
+                'updated_at' => now()->subDay()])->save();
+            if ($due !== null) {
+                $ticket->maintenance()->create(['resolution_due_at' => now()->addHours($due)])
+                    ->forceFill(['work_finished_at' => $finished ? now()->subHour() : null])->save();
+            }
+
+            return $ticket;
+        };
+        $critical = $make('Kritis', 'in_progress', 'critical', 'normal', 10);
+        $emergency = $make('Darurat', 'open', 'normal', 'emergency');
+        $lateFirst = $make('Terlambat pertama', 'in_progress', 'high', 'normal', -3);
+        $lateSecond = $make('Terlambat kedua', 'waiting_parts', 'normal', 'normal', -2);
+        $high = $make('Tinggi', 'triaged', 'high');
+        $urgent = $make('Mendesak', 'reopened', 'normal', 'urgent');
+        $resolved = $make('Selesai kritis', 'resolved', 'critical', 'normal', -5);
+        $finished = $make('Hasil dicatat', 'in_progress', 'normal', 'normal', -6, true);
+        $closed = $make('Ditutup', 'closed', 'critical');
+        $cancelled = $make('Batal', 'cancelled', 'critical');
+        $recentA = $make('Baru A');
+        $recentB = $make('Baru B');
+        foreach ([$recentA, $recentB] as $recent) {
+            $recent->forceFill(['updated_at' => now()])->save();
+        }
+        $widget = Livewire::actingAs($this->user(config('role.fasilitas')))->test(TicketAttentionWidget::class)
+            ->assertCanSeeTableRecords([$critical, $emergency, $lateFirst, $lateSecond, $high], inOrder: true)
+            ->assertCanNotSeeTableRecords([$recentA, $recentB, $urgent, $resolved, $finished, $closed, $cancelled]);
+        $widget->set('tableRecordsPerPage', 10)
+            ->assertCanSeeTableRecords([$critical, $emergency, $lateFirst, $lateSecond, $high, $urgent, $finished, $resolved], inOrder: true)
+            ->assertCanNotSeeTableRecords([$closed, $cancelled])
+            ->assertSee('Urgensi Pelapor: Darurat')->assertSee('Prioritas Penanganan: Kritis');
+        $this->assertSame('normal', $emergency->fresh()->priority);
+        Livewire::actingAs($reporter)->test(TicketAttentionWidget::class)
+            ->assertCanSeeTableRecords([$recentA, $recentB])->assertCanNotSeeTableRecords([$closed, $cancelled]);
+    }
+
+    public function test_daily_asset_navigation_is_prioritized_without_moving_routes(): void
+    {
+        $this->actingAs($this->user(config('role.admin')));
+        $group = collect(Filament::getPanel('admin')->getNavigation())->first(fn ($group) => $group->getLabel() === 'Data Aset');
+        $this->assertNotNull($group);
+        $this->assertSame(['Barang', 'Barang Satuan', 'Ruangan', 'Kendaraan'],
+            collect($group->getItems())->take(4)->map(fn ($item) => $item->getLabel())->values()->all());
     }
 
     private function workTicket(User $technician, string $status = 'triaged'): Ticket

@@ -34,47 +34,52 @@ class DashboardShortcuts extends Widget
         $canViewLoans = PeminjamanSaya::canAccess();
         $links = [];
         if (PeminjamanCepat::canAccess()) {
-            $links[] = $this->link('Pinjaman Cepat', 'Satu jenis aset, formulir ringkas.', 'heroicon-o-bolt', PeminjamanCepat::getUrl(), true);
+            $links[] = $this->link('Ajukan Peminjaman', 'Satu jenis aset, formulir ringkas. Opsi multi-aset tersedia.', 'heroicon-o-bolt', PeminjamanCepat::getUrl(), 'action');
         }
         if (AjukanPeminjaman::canAccess()) {
-            $links[] = $this->link('Pinjaman Multi-aset', 'Gabungkan barang, ruangan, dan kendaraan dalam satu pengajuan.', 'heroicon-o-squares-plus', AjukanPeminjaman::getUrl(), true);
+            $links[] = $this->link('Pengajuan Multi-aset', 'Pengajuan lengkap untuk beberapa kebutuhan atau draf.', 'heroicon-o-squares-plus', AjukanPeminjaman::getUrl(), 'secondary');
         }
         if ($canCreateTicket) {
-            $links[] = $this->link('Laporan Kerusakan', 'Laporkan kerusakan dan pantau penanganannya.', 'heroicon-o-wrench-screwdriver', TicketResource::getUrl('create'), true);
+            $links[] = $this->link('Laporan Kerusakan', 'Laporkan kerusakan dan pantau penanganannya.', 'heroicon-o-wrench-screwdriver', TicketResource::getUrl('create'), 'action');
         }
         // Each shortcut reuses the corresponding inbox's existing scope.
         // A procurement approver may not have general access to the ticket.
         if ($user?->is_enabled) {
             if (PersetujuanPengadaan::canAccess()) {
-                $links[] = $this->link('Putuskan Pengadaan', 'Permintaan material menunggu keputusan Anda.', 'heroicon-o-shopping-cart', PersetujuanPengadaan::getUrl());
+                $links[] = $this->link('Putuskan Pengadaan', 'Permintaan material menunggu keputusan Anda.', 'heroicon-o-shopping-cart', PersetujuanPengadaan::getUrl(), 'queue');
             }
             if (PengetahuanHasilPekerjaan::canAccess()) {
-                $links[] = $this->link('Ketahui Hasil Pekerjaan', 'Hasil QC menunggu pencatatan diketahui oleh Anda.', 'heroicon-o-check-circle', PengetahuanHasilPekerjaan::getUrl());
+                $links[] = $this->link('Ketahui Hasil Pekerjaan', 'Hasil QC menunggu pencatatan diketahui oleh Anda.', 'heroicon-o-check-circle', PengetahuanHasilPekerjaan::getUrl(), 'queue');
             }
             if (app(WorkOrderConsultationService::class)->inbox($user)
                 ->where('status', 'pending')->whereHas('ticket', fn (Builder $ticket) => $ticket->where('status', 'open'))->exists()) {
-                $links[] = $this->link('Jawab Pendapat Teknis', 'Ada pertanyaan teknis yang menunggu jawaban Anda.', 'heroicon-o-chat-bubble-left-right', PendapatTeknis::getUrl());
+                $links[] = $this->link('Jawab Pendapat Teknis', 'Ada pertanyaan teknis yang menunggu jawaban Anda.', 'heroicon-o-chat-bubble-left-right', PendapatTeknis::getUrl(), 'queue');
             }
         }
         if ($user && TicketResource::canViewAny()) {
             if (TicketResource::getEloquentQuery()->whereHas('workOrderApprovals', fn (Builder $approvals) =>
                 app(WorkOrderWorkflowService::class)->scopeActionableCandidates($approvals, $user))->exists()) {
-                $links[] = $this->link('Persetujuan Saya', 'Buka tahap Work Order yang menunggu keputusan Anda.', 'heroicon-o-clipboard-document-check', TicketResource::getUrl(parameters: ['activeTab' => 'my_approvals']));
+                $links[] = $this->link('Persetujuan Saya', 'Buka tahap Work Order yang menunggu keputusan Anda.', 'heroicon-o-clipboard-document-check', TicketResource::getUrl(parameters: ['activeTab' => 'my_approvals']), 'queue');
             }
             if (TicketTeamMember::descendantsOf($user) !== []) {
                 $links[] = $this->link('Tugas Tim Saya', 'Pantau tiket yang ditugaskan kepada anggota tim Anda.', 'heroicon-o-user-group', TicketResource::getUrl(parameters: ['activeTab' => 'team']));
             }
-            $links[] = $this->link($canCreateTicket ? 'Pantau Laporan' : 'Buka Tiket', 'Lihat status, percakapan, dan riwayat penanganan.', 'heroicon-o-ticket', TicketResource::getUrl());
+            if ($user->isFacility() || $user->isAssetManager()) {
+                $links[] = $this->link('Tiket Perlu Ditinjau', 'Buka antrean triase dalam kewenangan Anda.', 'heroicon-o-inbox-stack', TicketResource::getUrl(parameters: ['activeTab' => 'approval']), 'queue');
+            }
+            $reporterOnly = $user->isSarpras() && ! $user->isFacility() && ! $user->isAssetManager()
+                && ! $user->ticketTeamMember()->where('is_active', true)->exists();
+            $links[] = $this->link($canCreateTicket ? 'Pantau Laporan' : 'Buka Tiket', 'Lihat status, percakapan, dan riwayat penanganan.', 'heroicon-o-ticket', TicketResource::getUrl(parameters: ['activeTab' => $reporterOnly ? 'reported' : 'all']));
         }
         if ($user?->isFacility() && G004M008ActivityResource::canViewAny()
             && $modules->anyLoanTypeEnabled()) {
-            $links[] = $this->link('Tinjau Pengajuan', 'Periksa kebutuhan dan persetujuan.', 'heroicon-o-inbox-stack', G004M008ActivityResource::getUrl());
+            $links[] = $this->link('Tinjau Pengajuan', 'Periksa kebutuhan dan persetujuan.', 'heroicon-o-inbox-stack', G004M008ActivityResource::getUrl(), 'queue');
         }
         if ($canViewLoans) {
             $links[] = $this->link(PeminjamanSaya::getNavigationLabel(), 'Lihat status dan tindak lanjut pinjaman.', 'heroicon-o-clipboard-document-list', PeminjamanSaya::getUrl());
         }
         if (TugasTeknisi::hasActiveTasks()) {
-            $links[] = $this->link('Tugas Saya', 'Dokumentasikan pekerjaan dan kirim hasil.', 'heroicon-o-wrench-screwdriver', TugasTeknisi::getUrl());
+            $links[] = $this->link('Tugas Saya', 'Dokumentasikan pekerjaan dan kirim hasil.', 'heroicon-o-wrench-screwdriver', TugasTeknisi::getUrl(), 'queue');
         }
         if ($canViewLoans && $modules->enabled('public_schedule')) {
             $links[] = $this->link('Lihat Jadwal', 'Cek jadwal peminjaman aset.', 'heroicon-o-calendar-days', url('/'));
@@ -83,8 +88,18 @@ class DashboardShortcuts extends Widget
         return $links;
     }
 
-    private function link(string $label, string $description, string $icon, string $url, bool $featured = false): array
+    public function prioritizesQueue(): bool
     {
-        return compact('label', 'description', 'icon', 'url', 'featured');
+        $user = auth()->user();
+
+        return $user && ($user->isFacility() || $user->isAssetManager()
+            || ! $user->isSarpras());
+    }
+
+    private function link(string $label, string $description, string $icon, string $url, string $group = 'monitor'): array
+    {
+        $featured = $group === 'action';
+
+        return compact('label', 'description', 'icon', 'url', 'group', 'featured');
     }
 }
