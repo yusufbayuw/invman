@@ -22,6 +22,8 @@ class G002M015ItemInstanceResource extends Resource
 
     protected static ?string $navigationGroup = 'Data Aset';
 
+    protected static ?int $navigationSort = -30;
+
     protected static ?string $navigationIcon = 'heroicon-o-check-circle';
 
     protected static ?string $slug = 'item-instance';

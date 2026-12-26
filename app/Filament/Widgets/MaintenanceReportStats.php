@@ -25,19 +25,19 @@ class MaintenanceReportStats extends StatsOverviewWidget
     {
         $data = RingkasanPerawatan::summary($this->filters ?? []);
         $stats = [
-            Stat::make('Laporan Masuk', $data['reported'])->description('Tiket perawatan pada periode pilihan'),
-            Stat::make('Ditutup', $data['closed'])->description('Dari laporan periode pilihan; termasuk tanpa perbaikan')->color('success'),
-            Stat::make('Tiket Aktif', $data['active'])->description('Seluruh periode, termasuk menunggu QC')->color('info'),
-            Stat::make('Pekerjaan Terlambat', $data['overdue'])->description('Seluruh periode; hasil belum dicatat dan tenggat terlewati')
+            Stat::make('Laporan Masuk', $data['reported'])->description('Periode dipilih · tiket perawatan'),
+            Stat::make('Ditutup', $data['closed'])->description('Periode dipilih · termasuk ditutup tanpa perbaikan')->color('success'),
+            Stat::make('Tiket Aktif', $data['active'])->description('Saat ini · semua periode, termasuk menunggu QC')->color('info'),
+            Stat::make('Pekerjaan Terlambat', $data['overdue'])->description('Saat ini · semua periode; hasil belum dicatat dan tenggat terlewati')
                 ->color($data['overdue'] > 0 ? 'danger' : 'success'),
             Stat::make('Hasil Tepat Waktu', $data['sla_measured'] > 0
                 ? number_format(100 * $data['sla_on_time'] / $data['sla_measured'], 0, ',', '.').'%' : 'Belum ada data')
-                ->description($data['sla_on_time'].' dari '.$data['sla_measured'].' tiket dengan tenggat dan hasil tercatat'),
+                ->description('Periode dipilih · '.$data['sla_on_time'].' dari '.$data['sla_measured'].' tiket dengan tenggat dan hasil tercatat'),
         ];
 
         if (array_key_exists('backlog', $data)) {
             $stats[] = Stat::make('Tindak Lanjut RKA', $data['backlog'])
-                ->description('Terbuka, diajukan, atau perlu rekonsiliasi; bukan anggaran disetujui')
+                ->description('Saat ini · semua periode; terbuka, diajukan, atau perlu rekonsiliasi; bukan anggaran disetujui')
                 ->url(BacklogRka::getUrl())->color('warning');
         }
 

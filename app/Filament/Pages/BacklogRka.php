@@ -20,7 +20,8 @@ class BacklogRka extends Page implements HasTable
     use InteractsWithTable;
 
     protected static ?string $navigationIcon = 'heroicon-o-clipboard-document-list';
-    protected static ?string $navigationGroup = 'Laporan & Perbaikan';
+    protected static ?string $navigationGroup = 'Laporan';
+    protected static ?int $navigationSort = 20;
     protected static ?string $title = 'Backlog RKA';
     protected static string $view = 'filament.pages.backlog-rka';
 

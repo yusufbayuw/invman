@@ -133,7 +133,7 @@ class RekapanPenggunaan extends Page implements HasTable
             ->modelLabel('Kegiatan')
             ->pluralModelLabel('Kegiatan')
             ->heading('Detail Penggunaan')
-            ->description('Gunakan filter untuk mempersempit laporan. Kartu ringkasan di atas mengikuti hasil yang sama.')
+            ->description('Rincian penggunaan sesuai filter aktif. Kartu ringkasan dan ekspor mengikuti cakupan data yang sama.')
             ->columns([
                 TextColumn::make('name')
                     ->label('Kegiatan')

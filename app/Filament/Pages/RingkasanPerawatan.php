@@ -80,7 +80,7 @@ class RingkasanPerawatan extends BaseDashboard
     protected function getHeaderActions(): array
     {
         return [
-            Action::make('exportReport')->label('Ekspor Tiket Periode Ini')
+            Action::make('exportReport')->label('Ekspor tiket (periode dipilih)')
                 ->icon('heroicon-o-arrow-down-tray')
                 ->action(fn () => app(ResourceDataExchange::class)->download(
                     TicketResource::class, query: static::reportQuery($this->filters ?? []),
