@@ -65,13 +65,13 @@ class ResourceDataSchema
             M\G008M018Driver::class => ['user_id' => $fk(M\User::class, true), 'sim_number' => ['required', 'string', 'max:50'],
                 'sim_type' => ['required', Rule::in(['A', 'A Umum', 'B1', 'B1 Umum', 'B2', 'B2 Umum'])]],
             M\VehicleAssistant::class => ['name' => $name, 'phone' => ['nullable', 'string', 'max:50'], 'notes' => $text, 'is_active' => $bool],
-            M\TicketCategory::class => ['name' => $name, 'slug' => ['required', 'string', 'max:255', Rule::unique('ticket_categories', 'slug')->ignore($record?->id)], 'is_active' => $bool, 'reporting_enabled' => $bool],
+            M\TicketCategory::class => ['name' => $name, 'slug' => ['required', 'string', 'max:255', Rule::unique('ticket_categories', 'slug')->ignore($record?->id)], 'is_active' => $bool, 'reporting_enabled' => $bool, 'default_management_id' => $fk(M\G002M003ItemManagement::class)],
             M\WorkOrderAssignment::class => $owner + ['user_id' => $fk(M\User::class, true), 'work_order_job_title_id' => $fk(M\WorkOrderJobTitle::class, true), 'supervisor_user_id' => $fk(M\User::class), 'is_active' => $bool],
             M\TicketTeamMember::class => ['user_id' => [...$fk(M\User::class, true), Rule::unique('ticket_team_members', 'user_id')->ignore($record?->id)],
                 'supervisor_user_id' => $fk(M\User::class), 'g002_m003_item_management_id' => $fk(M\G002M003ItemManagement::class),
                 'team_name' => ['required', 'string', 'max:100'], 'team_type' => ['required', Rule::in(['field', 'support'])],
                 'position' => ['required', Rule::in(['lead', 'technician'])], 'is_active' => $bool],
-            M\WorkOrderWorkflow::class => ['g001_m001_unit_id' => $fk(M\G001M001Unit::class),
+            M\WorkOrderWorkflow::class => $owner + [
                 'assign_job_title_id' => $fk(M\WorkOrderJobTitle::class), 'close_job_title_id' => $fk(M\WorkOrderJobTitle::class),
                 'dispatch_job_title_id' => $fk(M\WorkOrderJobTitle::class), 'steps' => ['required', 'array'],
                 'require_initial_assessment' => ['sometimes', 'boolean'],
@@ -130,7 +130,7 @@ class ResourceDataSchema
     {
         return match ($model) {
             M\G004M008Activity::class => ['status', 'g001_m001_unit_id', 'user_id', 'unit_name', 'borrower_name'],
-            M\Ticket::class => ['number', 'status', 'reporter_id', 'g001_m001_unit_id', 'unit_name', 'category_name'],
+            M\Ticket::class => ['number', 'status', 'reporter_id', 'g001_m001_unit_id', 'unit_name', 'category_name', 'g002_m003_item_management_id', 'handling_scoped'],
             M\G002M007Item::class => ['available_quantity', 'unit_name', 'management_name', 'item_type_name', 'room_name'],
             M\G002M015ItemInstance::class => ['unit_name', 'item_name', 'management_name', 'room_name'],
             M\G003M006Room::class => ['unit_name', 'management_name', 'floor_name'],

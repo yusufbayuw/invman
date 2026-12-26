@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\G001M001Unit;
+use App\Models\G002M003ItemManagement;
 use App\Models\Ticket;
 use App\Models\TicketCategory;
 use App\Models\User;
@@ -8,6 +9,7 @@ use App\Models\WorkOrderApproval;
 use App\Models\WorkOrderAssignment;
 use App\Models\WorkOrderJobTitle;
 use App\Models\WorkOrderWorkflow;
+use App\Services\TicketMaintenanceService;
 use App\Services\TicketService;
 use App\Services\WorkOrderEstimateService;
 use App\Services\WorkOrderRevisionService;
@@ -70,6 +72,9 @@ if (($argv[1] ?? '') === 'worker') {
             }
         });
     }
+    if (($p['barrier'] ?? '') === 'membership_snapshot') {
+        DB::statement('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    }
     file_put_contents($prefix.'.started', 'started');
     try {
         DB::transaction(function () use ($p, $actor, $approval, $prefix): void {
@@ -100,6 +105,22 @@ if (($argv[1] ?? '') === 'worker') {
                     $t = Ticket::findOrFail($p['ticket']);
                     app(WorkOrderRevisionService::class)->resubmit($t, $actor, $p['approval'], 'Corrected report after QA rejection', array_merge($t->only(['title', 'location', 'reported_urgency']), ['description' => 'Corrected detailed synthetic QA report for resubmission.']));
                     break;
+                case 'scoped_assign':
+                    if (($p['barrier'] ?? '') === 'membership_snapshot') {
+                        // Establish an old consistent read before the other connection commits revocation.
+                        if (! DB::table('g002_m003_item_management_user')->where('user_id', $p['target'])
+                            ->where('g002_m003_item_management_id', $p['group'])->exists()) {
+                            throw new RuntimeException('Expected membership before snapshot');
+                        }
+                        barrier($prefix);
+                    }
+                    app(TicketMaintenanceService::class)->approve(Ticket::findOrFail($p['ticket']), $actor, $p['technician']);
+                    break;
+                case 'membership_revoke':
+                    if (User::findOrFail($p['target'])->itemManagements()->detach($p['group']) !== 1) {
+                        throw new RuntimeException('Expected exactly one revoked membership');
+                    }
+                    break;
                 default: throw new RuntimeException('Unknown action');
             }
             if (($p['barrier'] ?? '') === 'after_mutation') {
@@ -108,7 +129,7 @@ if (($argv[1] ?? '') === 'worker') {
         }, 3);
         $r = ['outcome' => 'committed'];
     } catch (ValidationException $e) {
-        $r = ['outcome' => 'conflict', 'fields' => array_keys($e->errors())];
+        $r = ['outcome' => 'conflict', 'fields' => array_keys($e->errors()), 'message' => $e->getMessage()];
     } catch (HttpException $e) {
         $r = ['outcome' => 'denied', 'status' => $e->getStatusCode()];
     } catch (Throwable $e) {
@@ -152,6 +173,33 @@ function fixture(bool $supervisor = false, bool $estimate = false): array
     }
 
     return ['actor' => $a->id, 'b' => $b->id, 'c' => $c->id, 'admin' => $admin->id, 'reporter' => $reporter->id, 'approval' => $approval->id, 'ticket' => $ticket->id, 'assignment' => $assignment->id, 'reporter_assignment' => $ra->id, 'title' => $title->id, 'other_unit' => $other->id, 'replacement' => $b->id, 'target' => $a->id, 'workflow' => $wf->id, 'estimate' => $eid];
+}
+function scopedFixture(): array
+{
+    $suffix = bin2hex(random_bytes(4));
+    $unit = G001M001Unit::create(['name' => 'QA routing '.$suffix]);
+    $reporter = User::factory()->create(['g001_m001_unit_id' => $unit->id]);
+    $reporter->assignRole(config('role.sarpras'));
+    $manager = User::factory()->create();
+    $technician = User::factory()->create();
+    $admin = User::factory()->create();
+    $admin->assignRole(config('role.admin'));
+    $group = G002M003ItemManagement::create(['name' => 'QA scoped '.$suffix]);
+    $other = G002M003ItemManagement::create(['name' => 'QA other '.$suffix]);
+    // Both users retain the technical role after revocation of only this group.
+    foreach ([$manager, $technician] as $member) {
+        $member->itemManagements()->attach([$group->id, $other->id]);
+    }
+    $category = TicketCategory::create(['name' => 'QA routing '.$suffix, 'slug' => 'qa_scoped_'.$suffix, 'is_active' => true, 'reporting_enabled' => true, 'default_management_id' => $group->id]);
+    $title = WorkOrderJobTitle::create(['name' => 'QA scoped reviewer '.$suffix]);
+    WorkOrderAssignment::create(['user_id' => $admin->id, 'work_order_job_title_id' => $title->id, 'g001_m001_unit_id' => $unit->id]);
+    WorkOrderWorkflow::create(['g001_m001_unit_id' => $unit->id, 'g002_m003_item_management_id' => $group->id, 'version' => 1, 'status' => 'published', 'created_by' => $admin->id, 'steps' => [['key' => 'final_review', 'label' => 'QA final review', 'checkpoint' => 'final', 'resolver' => 'job_title', 'job_title_id' => $title->id]]]);
+    $ticket = app(TicketService::class)->open($reporter, ['ticket_category_id' => $category->id, 'title' => 'Synthetic routing concurrency QA ticket', 'description' => 'Disposable management membership verification', 'location' => 'QA isolated']);
+    if (! $ticket->handling_scoped || (int) $ticket->g002_m003_item_management_id !== (int) $group->id || $manager->isAdmin()) {
+        throw new RuntimeException('Invalid scoped QA fixture');
+    }
+
+    return ['actor' => $manager->id, 'technician' => $technician->id, 'admin' => $admin->id, 'group' => $group->id, 'other_group' => $other->id, 'ticket' => $ticket->id];
 }
 function startWorker(array $p): array
 {
@@ -240,6 +288,47 @@ foreach (['title_revoke', 'assignment_move', 'supervisor_change', 'disable', 'as
     }
 }
 if (! $onlyBefore) {
+    $d = scopedFixture();
+    $r = finishWorker(startWorker($d + ['action' => 'scoped_assign']));
+    $t = Ticket::findOrFail($d['ticket']);
+    $cases[] = ['case' => 'scoped_membership_positive_control', 'pass' => $r['outcome'] === 'committed' && $t->status === 'triaged' && (int) $t->assigned_to === $d['technician'] && $t->events()->where('action', 'maintenance_approved')->count() === 1, 'worker' => $r];
+    foreach (['actor', 'technician'] as $revoked) {
+        $d = scopedFixture();
+        $assign = $d + ['action' => 'scoped_assign', 'target' => $d[$revoked]];
+        $revoke = array_merge($d, ['action' => 'membership_revoke', 'actor' => $d['admin'], 'target' => $d[$revoked]]);
+        // Snapshot first, revoke COMMIT second, actual authorization / mutation last.
+        $a = startWorker($assign + ['barrier' => 'membership_snapshot']);
+        waitFile($a['prefix'].'.ready');
+        try {
+            $r2 = finishWorker(startWorker($revoke));
+        } finally {
+            file_put_contents($a['prefix'].'.release', 'go');
+        }
+        $r1 = finishWorker($a);
+        $t = Ticket::findOrFail($d['ticket']);
+        $member = User::findOrFail($d[$revoked]);
+        $events = $t->events()->where('action', 'maintenance_approved')->count();
+        $revokedButRoleRemains = ! $member->itemManagements()->whereKey($d['group'])->exists()
+            && $member->itemManagements()->whereKey($d['other_group'])->exists()
+            && $member->hasRole(config('role.pengelola_barang'));
+        $reason = $revoked === 'actor' ? 'Tidak berwenang menyetujui atau menugaskan perbaikan ini.' : 'Petugas tidak aktif atau berada di luar tim/pengelola tiket.';
+        $cases[] = ['case' => 'scoped_membership_revocation_after_snapshot', 'revoked' => $revoked, 'pass' => $r2['outcome'] === 'committed' && $revokedButRoleRemains
+            && $r1['outcome'] === 'conflict' && ($r1['message'] ?? '') === $reason && $t->status === 'open' && $t->assigned_to === null && $events === 0,
+            'revocation_committed' => $r2, 'assignment_after_revocation' => $r1, 'role_remains' => $revokedButRoleRemains, 'ticket_status' => $t->status, 'assignment_events' => $events];
+    }
+    foreach (['assignment_first', 'revocation_first'] as $order) {
+        $d = scopedFixture();
+        $assign = $d + ['action' => 'scoped_assign'];
+        $revoke = array_merge($d, ['action' => 'membership_revoke', 'actor' => $d['admin'], 'target' => $d['actor']]);
+        $r = $order === 'assignment_first' ? pair($assign + ['barrier' => 'after_mutation'], $revoke) : pair($revoke + ['barrier' => 'after_mutation'], $assign);
+        $t = Ticket::findOrFail($d['ticket']);
+        $events = $t->events()->where('action', 'maintenance_approved')->count();
+        $cases[] = ['case' => 'scoped_membership_commit_order', 'order' => $order,
+            'pass' => $r['contender_state'] === 'mysql_lock_wait' && $r['first']['outcome'] === 'committed'
+                && ($order === 'assignment_first' ? $r['second']['outcome'] === 'committed' && $t->status === 'triaged' && $events === 1
+                    : $r['second']['outcome'] === 'conflict' && $t->status === 'open' && $events === 0),
+            'assignment_events' => $events] + $r;
+    }
     foreach (['reassignment_first', 'role_revocation_first'] as $order) {
         $d = fixture();
         $reassign = array_merge($d, ['action' => 'reassign', 'actor' => $d['admin'], 'replacement' => $d['b']]);

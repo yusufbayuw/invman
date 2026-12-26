@@ -255,3 +255,34 @@ identitasnya sendiri; riwayat penerimaan tidak ditimpa.
 Migrasi mempertahankan konfigurasi versi workflow lama (penilaian awal tetap
 opsional). Buat dan publikasikan versi baru untuk mengaktifkan tahap wajib pada
 tiket baru. Tidak ada perubahan terhadap persetujuan yang sudah tercatat.
+
+### Routing kategori ke pengelola
+
+1. Pada **Pengelola Barang**, isi anggota aktif kelompok penanganan (misalnya IT,
+   perpustakaan, fasilitas atau transportasi). Tidak diperlukan role baru.
+2. Jika alur kerja berbeda, buat/publikasikan draft **Alur Persetujuan Work Order**
+   dengan cakupan Pengelola dan opsional Unit. Jabatan penugasan/pengesahan yang
+   dipilih harus diisi oleh anggota aktif kelompok; approver pusat/atasan pelapor
+   tetap dapat ditentukan secara eksplisit. Pastikan alur umum kompatibel jika
+   tidak membuat alur khusus.
+3. Pada **Kategori Laporan**, pilih **Pengelola default**. Aset dengan pengelola
+   yang sudah diketahui selalu diprioritaskan; tanpa pengelola aset, sistem
+   memakai default kategori. Kosong mempertahankan triase/routing lama.
+4. Laporan baru menyimpan pengelola dan aturan yang dipilih. Urutan pemilihan
+   workflow: unit+pengelola, semua unit+pengelola, unit umum, template global.
+   Versi dan draft dihitung independen untuk setiap pasangan cakupan.
+
+Kategori yang dimapping atau tiket baru yang memilih workflow khusus pengelola
+mengaktifkan batas penanganan. Fasilitas di luar kelompok tetap bisa memantau
+laporan umum, tetapi tidak bisa menugaskan, membatalkan, mencatat estimasi,
+mengesahkan, atau melakukan override lintas kelompok. Anggota pengelola
+memperoleh tindakan sesuai jabatan workflow; petugas terpilih tetap harus sesuai
+kelompok dan aturan tim. Admin tetap punya jalur pemulihan yang diaudit.
+Persetujuan pusat yang memang dikonfigurasi tidak dibatasi ke keanggotaan
+pengelola. Notifikasi tiket baru ditujukan ke anggota aktif pengelola.
+
+Perubahan mapping/publikasi tidak mengubah tiket lama. Aset berbeda pengelola
+tidak boleh ditambahkan ke tiket yang sudah dirutekan; buat laporan untuk aset
+yang benar. Import/export XLSX Kategori Laporan dan draft Workflow mendukung
+kolom mapping; pengelola tiket sendiri hanya informatif pada XLSX dan ditentukan
+oleh service saat impor tiket. Tidak ada perubahan peran inventaris.

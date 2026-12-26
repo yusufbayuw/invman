@@ -327,6 +327,52 @@ class ResourceDataExchangeTest extends TestCase
         }
     }
 
+    public function test_category_and_group_workflow_mapping_round_trip_in_xlsx(): void
+    {
+        $admin = auth()->user();
+        $group = M\G002M003ItemManagement::create(['name' => 'IT impor QA']);
+        $group->users()->attach($admin->id);
+        $other = M\G002M003ItemManagement::create(['name' => 'Kelompok lain QA']);
+        $other->users()->attach($admin->id);
+        $empty = M\G002M003ItemManagement::create(['name' => 'Belum ada anggota QA']);
+        $this->assertSame(['created' => 1, 'updated' => 0], $this->runImport(R\TicketCategoryResource::class, [
+            ['name' => 'Jaringan QA', 'slug' => 'maintenance_network_qa', 'default_management_id' => $group->id],
+        ]));
+        $category = M\TicketCategory::where('slug', 'maintenance_network_qa')->sole();
+        $schema = app(\App\Services\DataExchange\ResourceDataSchema::class);
+        $path = $this->tempXlsx($this->download(R\TicketCategoryResource::class, query: M\TicketCategory::whereKey($category->id)));
+        $row = array_values(app(\App\Services\DataExchange\XlsxDataFile::class)->readRows($path, ['id', ...$schema->columns(M\TicketCategory::class)]))[0];
+        $this->assertSame((string) $group->id, $row['default_management_id']);
+        try {
+            $this->runImport(R\TicketCategoryResource::class, [['id' => $category->id, 'default_management_id' => $empty->id]], 'update');
+            $this->fail('Empty group accepted.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('anggota aktif', implode(' ', array_merge(...array_values($exception->errors()))));
+        }
+        $this->assertSame($group->id, $category->fresh()->default_management_id);
+        $this->runImport(R\TicketResource::class, [[
+            'ticket_category_id' => $category->id, 'title' => 'Router rusak QA', 'description' => 'Router di ruang kelas tidak menyala.',
+            'g002_m003_item_management_id' => $other->id, 'handling_scoped' => '0',
+        ]], 'create');
+        $ticket = M\Ticket::where('title', 'Router rusak QA')->sole();
+        $this->assertTrue($ticket->handling_scoped);
+        $this->assertSame($group->id, $ticket->g002_m003_item_management_id);
+        $title = M\WorkOrderJobTitle::create(['name' => 'Approver QA']);
+        $steps = [['key' => 'start', 'label' => 'Persetujuan QA', 'checkpoint' => 'start', 'resolver' => 'job_title', 'job_title_id' => $title->id]];
+        foreach ([$group, $other] as $management) {
+            $this->assertSame(['created' => 1, 'updated' => 0], $this->runImport(R\WorkOrderWorkflowResource::class, [[
+                'g002_m003_item_management_id' => $management->id, 'steps' => json_encode($steps),
+            ]]));
+        }
+        $draft = M\WorkOrderWorkflow::forScope(null, $group->id)->sole();
+        $this->assertSame(1, $draft->version);
+        $workflowPath = $this->tempXlsx($this->download(R\WorkOrderWorkflowResource::class, query: M\WorkOrderWorkflow::whereKey($draft->id)));
+        $this->assertSame(['created' => 0, 'updated' => 1], app(ResourceDataExchange::class)->import(R\WorkOrderWorkflowResource::class, $workflowPath, 'update'));
+        $this->assertSame($group->id, $draft->fresh()->g002_m003_item_management_id);
+        $this->expectException(ValidationException::class);
+        $this->runImport(R\WorkOrderWorkflowResource::class, [['id' => $draft->id, 'g002_m003_item_management_id' => $other->id]], 'update');
+    }
+
     public function test_ticket_import_initializes_workflow_and_does_not_allow_status_overwrite(): void
     {
         $category = M\TicketCategory::create(['name' => 'Perawatan impor', 'slug' => 'perawatan-impor', 'is_active' => true, 'reporting_enabled' => true]);

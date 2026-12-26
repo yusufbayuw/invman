@@ -106,6 +106,7 @@ final class WorkOrderBacklogService
 
         return (bool) ($actor?->is_enabled && $this->modulesEnabled() && $ticket->budgetBacklogEnabled()
             && $ticket->usesAdvancedWorkflow() && $title
+            && ($role !== 'staff' || app(TicketVisibility::class)->hasHandlingScope($actor, $ticket))
             && (int) $actor->id !== (int) $ticket->reporter_id
             && (int) $actor->id !== (int) $ticket->assigned_to
             && app(WorkOrderWorkflowService::class)->hasActiveTitle($ticket, $actor, $title, $authority));
@@ -136,9 +137,16 @@ final class WorkOrderBacklogService
                 ->where('tickets.reporter_id', '!=', $actor->id)
                 ->where(fn ($assignee) => $assignee->whereNull('tickets.assigned_to')->orWhere('tickets.assigned_to', '!=', $actor->id))
                 ->where(fn ($unit) => $unit->whereNull('profile.g001_m001_unit_id')->orWhereColumn('profile.g001_m001_unit_id', 'tickets.g001_m001_unit_id'))
+                ->where(fn ($group) => $group->whereNull('profile.g002_m003_item_management_id')->orWhereColumn('profile.g002_m003_item_management_id', 'tickets.g002_m003_item_management_id'))
                 ->where(fn ($unit) => $unit->whereNull('authority.g001_m001_unit_id')->orWhereColumn('authority.g001_m001_unit_id', 'tickets.g001_m001_unit_id'))
                 ->where(fn ($group) => $group->whereNull('authority.g002_m003_item_management_id')->orWhereColumn('authority.g002_m003_item_management_id', 'tickets.g002_m003_item_management_id'))
-                ->where(fn ($role) => $role->whereColumn('authority.work_order_job_title_id', 'profile.assign_job_title_id')
+                ->where(fn ($role) => $role->where(fn ($staff) => $staff
+                    ->whereColumn('authority.work_order_job_title_id', 'profile.assign_job_title_id')
+                    ->when(! $actor->isAdmin(), fn ($q) => $q->where(fn ($handling) => $handling
+                        ->where('tickets.handling_scoped', false)
+                        ->orWhereExists(fn ($members) => $members->selectRaw('1')->from('g002_m003_item_management_user as member')
+                            ->where('member.user_id', $actor->id)
+                            ->whereColumn('member.g002_m003_item_management_id', 'tickets.g002_m003_item_management_id')))))
                     ->orWhereColumn('authority.work_order_job_title_id', 'profile.purchase_supervisor_title_id')
                     ->orWhereColumn('authority.work_order_job_title_id', 'profile.purchase_manager_title_id'));
         });

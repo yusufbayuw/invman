@@ -733,6 +733,39 @@ class WorkOrderProcurementV4Test extends TestCase
         $this->assertDatabaseCount('work_order_procurement_decisions', 7);
     }
 
+    public function test_group_scoped_v4_requires_handler_membership_even_with_matching_global_staff_title(): void
+    {
+        $d = $this->fixture(publish: false, cash: true, execution: true, budget: true);
+        $group = G002M003ItemManagement::create(['name' => 'Tim layanan IT QA']);
+        $group->users()->attach($d['staff']->id);
+        $d['team']->ticketTeamMember()->firstOrFail()->update(['g002_m003_item_management_id' => $group->id]);
+        $profile = $d['workflow']->replicate();
+        $profile->g002_m003_item_management_id = $group->id;
+        $profile->save();
+        app(WorkOrderWorkflowService::class)->publish($profile, $d['admin']);
+        TicketCategory::where('slug', 'maintenance_building')->firstOrFail()->update(['default_management_id' => $group->id]);
+        $outside = User::factory()->create();
+        $outside->assignRole(config('role.fasilitas'));
+        $this->grant($outside, $d['titles']['staff'], $d['unit']);
+        $ticket = $this->start($d);
+        $this->assertSame($profile->id, $ticket->procurement_workflow_id);
+        $this->assertTrue($ticket->handling_scoped);
+        $this->assertFalse($this->materials->mayManage($ticket, $outside, true));
+        $this->assertFalse($this->materials->mayViewProcurementFinance($ticket, $outside));
+        $this->assertFalse($this->materials->mayUseCash($ticket, $outside, 'staff'));
+        $this->assertFalse(app(\App\Services\WorkOrderExecutionService::class)->mayReconcile($ticket, $outside));
+        $line = $this->materials->addRequirement($ticket, $d['team'], 'Kabel jaringan', 'meter', 2);
+        $this->denied(fn () => $this->materials->allocateStock($line, $outside, 1, 'Gudang lain'));
+        $this->materials->allocateStock($line, $d['staff'], 1, 'Gudang IT');
+        $order = $this->materials->submitShortage($line, $d['team'], 1, 'Kabel masih kurang.', (string) Str::uuid());
+        $revision = $this->materials->reviewShortage($order, $d['staff'], null, 1, 'Kabel jaringan', 10000, 'RKA-IT', 'Tinjauan material IT.');
+        $this->assertTrue($this->materials->procurementInbox($d['supervisor'])->whereKey($order->id)->exists());
+        $this->materials->decideProcurement($order, $d['supervisor'], $revision->id, 'supervisor', 'approved', 'Persetujuan pusat sesuai alur.');
+        $this->assertTrue($this->materials->procurementInbox($d['manager'])->whereKey($order->id)->exists());
+        $this->materials->decideProcurement($order, $d['manager'], $revision->id, 'manager', 'approved', 'Persetujuan pusat kedua.');
+        $this->assertSame('approved', $order->fresh()->status);
+    }
+
     public function test_full_stock_and_explicit_no_material_and_module_hard_off(): void
     {
         $d = $this->fixture();

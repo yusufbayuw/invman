@@ -354,16 +354,21 @@ class TicketService
 
         $files = $this->validateAttachments($data['files'] ?? [], $actor);
 
-        return DB::transaction(function () use ($actor, $category, $asset, $activity, $title, $description, $priority, $unitId, $location, $urgency, $reporter, $overrideReason, $files): Ticket {
+        return DB::transaction(function () use ($actor, $category, $asset, $activity, $title, $description, $priority, $unitId, $location, $urgency, $reporter, $overrideReason, $files, $allowLegacy): Ticket {
             app(ModuleManager::class)->assertEnabled('tickets');
+            $category = TicketCategory::query()->lockForUpdate()->findOrFail($category->id);
+            if (! $category->is_active || (! $allowLegacy && ! $category->reporting_enabled)) {
+                throw ValidationException::withMessages(['ticket_category_id' => 'Kategori laporan tidak lagi tersedia.']);
+            }
             $asset = $this->lockUnchangedAsset($asset, $actor);
+            $routing = $this->routing($category, $asset['management'] ?? null, $unitId);
             $ticket = new Ticket([
 
                 'number' => 'TKT-'.now()->format('Y').'-'.Str::upper(Str::random(12)),
                 'ticket_category_id' => $category->id,
                 'reporter_id' => $reporter?->id ?? $actor->id,
                 'g001_m001_unit_id' => $unitId,
-                'g002_m003_item_management_id' => $asset['management'] ?? null,
+                'g002_m003_item_management_id' => $routing['management'],
                 'g004_m008_activity_id' => $activity?->id,
                 'title' => $title,
                 'description' => $description,
@@ -373,9 +378,13 @@ class TicketService
                 'status' => 'open',
             ]);
             $ticket->forceFill(['workflow_mode' => $category->reporting_enabled
-                ? app(ModuleManager::class)->newTicketMode() : null])->save();
+                ? app(ModuleManager::class)->newTicketMode() : null, 'handling_scoped' => $routing['scoped']])->save();
             if ($asset) {
                 $ticket->assets()->create(['asset_type' => $asset['type'], 'asset_id' => $asset['id']]);
+            }
+            if ($routing['scoped']) {
+                $this->event($ticket, $actor->id, 'handling_routed', null, (string) $routing['management'],
+                    $asset && $asset['management'] ? 'Pengelola aset' : 'Pengelola default kategori');
             }
             $this->event($ticket, $actor->id, $overrideReason !== null
                 ? 'created_on_behalf' : 'created', null, 'open', $overrideReason);
@@ -388,13 +397,29 @@ class TicketService
             }
             if ($category->reporting_enabled) {
                 app(TicketMaintenanceService::class)->initialize($ticket);
-                app(WorkOrderWorkflowService::class)->snapshot($ticket);
+                if ($routing['workflow']) {
+                    app(WorkOrderWorkflowService::class)->snapshot($ticket, $routing['workflow']);
+                }
             }
             $this->writeAttachments($ticket, $actor, $files);
             DB::afterCommit(fn () => $this->notifyTeam($ticket));
 
             return $ticket;
         }, 3);
+    }
+
+    /** Existing categories remain opt-in; asset ownership always takes precedence. */
+    private function routing(TicketCategory $category, ?int $assetManagement, ?int $unitId): array
+    {
+        $management = $assetManagement ?: $category->default_management_id;
+        $workflow = app(ModuleManager::class)->enabled('work_orders')
+            ? app(WorkOrderWorkflowService::class)->current($unitId, $management) : null;
+
+        return [
+            'management' => $management,
+            'workflow' => $workflow,
+            'scoped' => (bool) ($management && ($category->default_management_id || $workflow?->g002_m003_item_management_id)),
+        ];
     }
 
     /** Link a previously unknown inventory asset without changing its availability. */
@@ -418,6 +443,10 @@ class TicketService
             }
             app(WorkOrderBacklogService::class)->assertCanLinkAsset($locked);
             $asset = $this->lockUnchangedAsset($asset, $actor);
+            if ($locked->handling_scoped && $asset['management']
+                && (int) $asset['management'] !== (int) $locked->g002_m003_item_management_id) {
+                throw ValidationException::withMessages(['asset_id' => 'Aset dikelola kelompok berbeda dari routing tiket. Buat laporan pada pengelola aset tersebut; alur persetujuan tiket ini tidak boleh berpindah diam-diam.']);
+            }
             $locked->assets()->create(['asset_type' => $asset['type'], 'asset_id' => $asset['id']]);
             if (! $locked->g002_m003_item_management_id && $asset['management']) {
                 $locked->forceFill(['g002_m003_item_management_id' => $asset['management']])->save();
@@ -637,13 +666,14 @@ class TicketService
             $categorySlug = match ($type) { 'item' => 'damage_item', 'room' => 'damage_room', 'vehicle' => 'vehicle_service' };
             $category = TicketCategory::query()->where('slug', $categorySlug)->first();
             if (! $category) { continue; }
+            $routing = $this->routing($category, $asset['management'], $reservation->activity?->g001_m001_unit_id);
 
             $ticket = new Ticket([
                 'number' => 'TKT-'.now()->format('Y').'-'.Str::upper(Str::random(12)),
                 'ticket_category_id' => $category->id,
                 'reporter_id' => $reservation->activity?->user_id,
                 'g001_m001_unit_id' => $reservation->activity?->g001_m001_unit_id,
-                'g002_m003_item_management_id' => $asset['management'],
+                'g002_m003_item_management_id' => $routing['management'],
                 'g004_m008_activity_id' => $reservation->g004_m008_activity_id,
                 'source_key' => $sourceKey,
                 'title' => 'Kondisi tidak baik: '.$asset['name'],
@@ -651,11 +681,17 @@ class TicketService
                 'priority' => 'high',
                 'status' => 'open',
             ]);
-            $ticket->forceFill(['workflow_mode' => app(ModuleManager::class)->newTicketMode()])->save();
+            $ticket->forceFill(['workflow_mode' => app(ModuleManager::class)->newTicketMode(), 'handling_scoped' => $routing['scoped']])->save();
             $ticket->assets()->create(['asset_type' => $assetType, 'asset_id' => $assetId]);
             $this->event($ticket, auth()->id(), 'created_from_return', null, 'open', $sourceKey);
+            if ($routing['scoped']) {
+                $this->event($ticket, auth()->id(), 'handling_routed', null, (string) $routing['management'], 'Routing laporan pengembalian aset');
+            }
+
             app(TicketMaintenanceService::class)->initialize($ticket);
-            app(WorkOrderWorkflowService::class)->snapshot($ticket);
+            if ($routing['workflow']) {
+                app(WorkOrderWorkflowService::class)->snapshot($ticket, $routing['workflow']);
+            }
             DB::afterCommit(fn () => $this->notifyTeam($ticket));
         }
     }
@@ -666,7 +702,7 @@ class TicketService
             return;
         }
         $ticket->loadMissing('management');
-        $users = $ticket->management?->users ?? collect();
+        $users = $ticket->management?->users()->where('is_enabled', true)->get() ?? collect();
         if ($users->isNotEmpty()) {
             Notification::make()->title('Tiket baru: '.$ticket->number)
                 ->body($ticket->title)->warning()->sendToDatabase($users);

@@ -33,13 +33,17 @@ class WorkOrderWorkflowResource extends Resource
             Forms\Components\Select::make('g001_m001_unit_id')
                 ->label('Unit (kosong = template semua unit)')
                 ->relationship('unit', 'name')->searchable()->preload()->live()
-                ->helperText('Kosong = template untuk seluruh unit. Jika ada workflow published khusus unit, aturan unit tersebut diprioritaskan. Cakupan tidak dapat diubah setelah dibuat.')
+                ->helperText('Kosong = seluruh unit. Cakupan unit dan pengelola tidak dapat diubah setelah dibuat.')
+                ->disabled(fn (?WorkOrderWorkflow $record): bool => $record?->exists ?? false),
+            Forms\Components\Select::make('g002_m003_item_management_id')
+                ->label('Pengelola (opsional)')
+                ->relationship('management', 'name')->searchable()->preload()->live()
+                ->exists('g002_m003_item_management', 'id')
+                ->helperText('Kosong = workflow umum. Workflow khusus pengelola diprioritaskan untuk tiket yang dirutekan ke kelompok tersebut, kemudian cakupan unit, lalu template umum. Anggota pengelola dan jabatan penugasan/pengesahan harus sesuai.')
                 ->disabled(fn (?WorkOrderWorkflow $record): bool => $record?->exists ?? false),
             Forms\Components\Placeholder::make('workflow_scope_impact')
                 ->label('Dampak cakupan')
-                ->content(fn (Forms\Get $get): string => $get('g001_m001_unit_id')
-                    ? 'Workflow ini hanya berlaku untuk tiket baru dari unit terpilih, menggantikan template global bagi unit tersebut setelah dipublikasikan.'
-                    : 'Workflow ini dapat berlaku untuk tiket baru seluruh unit yang tidak memiliki workflow khusus. Periksa kecocokan seluruh organisasi sebelum publikasi.'),
+                ->content(fn (Forms\Get $get): string => 'Tiket baru · '.($get('g001_m001_unit_id') ? 'Unit terpilih' : 'Semua unit').' · '.($get('g002_m003_item_management_id') ? 'Pengelola terpilih' : 'Workflow umum').'. Tiket existing tidak berubah.'),
             Forms\Components\Placeholder::make('version_info')
                 ->label('Versi')
                 ->content(fn (?WorkOrderWorkflow $record): string => $record ? 'Versi '.$record->version.' · '.$record->status : 'Draft versi baru (belum berlaku)'),
@@ -137,6 +141,7 @@ class WorkOrderWorkflowResource extends Resource
 
         return $table->columns([
             Tables\Columns\TextColumn::make('unit.name')->label('Unit')->placeholder('Semua unit'),
+            Tables\Columns\TextColumn::make('management.name')->label('Pengelola')->placeholder('Umum'),
             Tables\Columns\TextColumn::make('version')->label('Versi')->sortable(),
             Tables\Columns\TextColumn::make('status')->label('Status')->badge(),
             Tables\Columns\TextColumn::make('published_at')->label('Terbit')->dateTime(),
@@ -147,6 +152,7 @@ class WorkOrderWorkflowResource extends Resource
                 ->modalHeading('Publikasikan aturan Work Order?')
                 ->modalDescription(fn (WorkOrderWorkflow $record): string =>
                     'Unit: '.($record->unit?->name ?? 'SEMUA UNIT (template global)').'. '
+                    .'Pengelola: '.($record->management?->name ?? 'UMUM').'. '
                     .'Versi: '.$record->version.'. '
                     .'Jumlah tahap: '.count($record->steps ?? []).'. '
                     .'Versi ini menjadi aturan untuk tiket BARU dan tidak dapat diedit atau dihapus. '
