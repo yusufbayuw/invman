@@ -85,6 +85,35 @@ class TicketReportingUxTest extends TestCase
         $this->assertDatabaseCount('tickets', 2);
     }
 
+    public function test_ticket_list_distinguishes_reporter_urgency_and_personal_reports(): void
+    {
+        $f = $this->fixture();
+        $category = TicketCategory::query()->where('slug', 'maintenance_hvac')->firstOrFail();
+        $service = app(TicketService::class);
+        $own = $service->open($f['reporter'], [
+            'ticket_category_id' => $category->id, 'location' => 'Kelas Khusus Melati',
+            'description' => 'AC mati ketika kelas berlangsung.', 'reported_urgency' => 'emergency',
+        ]);
+        $other = $service->open($f['other'], [
+            'ticket_category_id' => $category->id, 'location' => 'Ruang biasa',
+            'description' => 'AC kurang dingin sejak pagi.', 'reported_urgency' => 'normal',
+        ]);
+
+        Livewire::actingAs($f['facility'])->test(\App\Filament\Resources\TicketResource\Pages\ListTickets::class)
+            ->assertSee('Urgensi Pelapor')->assertSee('Prioritas Penanganan')->assertSee('Darurat')
+            ->assertCanSeeTableRecords([$own, $other])
+            ->filterTable('reported_urgency', 'emergency')
+            ->assertCanSeeTableRecords([$own])->assertCanNotSeeTableRecords([$other])
+            ->resetTableFilters()->searchTable('Melati')
+            ->assertCanSeeTableRecords([$own])->assertCanNotSeeTableRecords([$other]);
+
+        Livewire::actingAs($f['reporter'])->test(\App\Filament\Resources\TicketResource\Pages\ListTickets::class)
+            ->set('activeTab', 'reported')->assertCanSeeTableRecords([$own])->assertCanNotSeeTableRecords([$other]);
+        Livewire::actingAs($f['facility'])->test(\App\Filament\Resources\TicketResource\Pages\ListTickets::class)
+            ->set('activeTab', 'reported')->assertCanNotSeeTableRecords([$own, $other]);
+        Livewire::actingAs($f['reporter'])->test(CreateTicket::class)->assertSee('Kirim Laporan');
+    }
+
     public function test_search_is_server_side_scoped_and_finds_assets_after_old_250_limit(): void
     {
         $f = $this->fixture();

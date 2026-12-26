@@ -206,6 +206,8 @@ class TicketResource extends Resource
 
     public const PRIORITY_LABELS = ['low' => 'Rendah', 'normal' => 'Normal', 'high' => 'Tinggi', 'critical' => 'Kritis'];
 
+    public const REPORTED_URGENCY_LABELS = ['normal' => 'Biasa', 'urgent' => 'Penting', 'emergency' => 'Darurat'];
+
     private const MILESTONES = [
         'created' => 'Laporan dibuat', 'created_on_behalf' => 'Laporan dicatat atas nama pelapor',
         'created_from_return' => 'Laporan dibuat dari pengembalian aset',
@@ -285,10 +287,11 @@ class TicketResource extends Resource
             Tables\Columns\TextColumn::make('number')->label('Tiket')->searchable()->copyable(),
             Tables\Columns\TextColumn::make('title')->label('Masalah')->searchable()->limit(55)->wrap(),
             Tables\Columns\TextColumn::make('category.name')->label('Kategori'),
-            Tables\Columns\TextColumn::make('location')->label('Lokasi')->limit(40)->toggleable(),
+            Tables\Columns\TextColumn::make('location')->label('Lokasi')->searchable()->wrap()->toggleable(),
             Tables\Columns\TextColumn::make('status')->label('Status')->badge()
                 ->formatStateUsing(static::statusLabel(...))->color(static::statusColor(...)),
-            Tables\Columns\TextColumn::make('priority')->label('Prioritas')->badge()
+            Tables\Columns\TextColumn::make('priority')->label('Prioritas Penanganan')->badge()
+                ->description(fn (Ticket $record): string => 'Urgensi Pelapor: '.(self::REPORTED_URGENCY_LABELS[$record->reported_urgency] ?? 'Tidak dicatat'))
                 ->formatStateUsing(fn (string $state): string => self::PRIORITY_LABELS[$state] ?? $state)
                 ->color(fn (string $state): string => match ($state) {
                     'critical' => 'danger', 'high' => 'warning', default => 'gray',
@@ -303,11 +306,16 @@ class TicketResource extends Resource
             Tables\Columns\TextColumn::make('created_at')->label('Dilaporkan')->dateTime('d M Y H:i')->sortable(),
         ])
         ->filters([
-            Tables\Filters\SelectFilter::make('status')->options(self::STATUS_LABELS),
+            Tables\Filters\SelectFilter::make('status')->label('Status')->options(self::STATUS_LABELS),
+            Tables\Filters\SelectFilter::make('reported_urgency')->label('Urgensi Pelapor')
+                ->options(self::REPORTED_URGENCY_LABELS),
             Tables\Filters\SelectFilter::make('ticket_category_id')->label('Kategori')
                 ->relationship('category','name'),
         ])
         ->defaultSort('created_at','desc')
+        ->searchPlaceholder('Cari nomor tiket, masalah atau lokasi')
+        ->emptyStateHeading('Tidak ada tiket pada pilihan ini')
+        ->emptyStateDescription('Ubah tab, pencarian, atau filter untuk menemukan laporan lain.')
         ->actions(\App\Filament\Actions\TicketTableActions::make())
         ->bulkActions([]);
     }
@@ -326,13 +334,16 @@ class TicketResource extends Resource
                 Infolists\Components\TextEntry::make('unit.name')->label('Unit')->visible(fn (Ticket $record): bool => $record->unit !== null),
                 Infolists\Components\TextEntry::make('management.name')->label('Pengelola')->placeholder('Triase Fasilitas'),
                 Infolists\Components\TextEntry::make('assignee.name')->label('Petugas')->placeholder('Belum ditugaskan'),
-                Infolists\Components\TextEntry::make('priority')->label('Prioritas')->badge()
+                Infolists\Components\TextEntry::make('priority')->label('Prioritas Penanganan')->badge()
                     ->formatStateUsing(fn (string $state): string => self::PRIORITY_LABELS[$state] ?? $state)
                     ->color(fn (string $state): string => match ($state) {
                         'critical' => 'danger', 'high' => 'warning', default => 'gray',
                     }),
                 Infolists\Components\TextEntry::make('reported_urgency')->label('Urgensi pelapor')->badge()
-                    ->formatStateUsing(fn (string $state): string => ['normal' => 'Biasa', 'urgent' => 'Penting', 'emergency' => 'Darurat'][$state] ?? $state)
+                    ->formatStateUsing(fn (string $state): string => self::REPORTED_URGENCY_LABELS[$state] ?? $state)
+                    ->color(fn (string $state): string => match ($state) {
+                        'emergency' => 'danger', 'urgent' => 'warning', default => 'gray',
+                    })
                     ->visible(fn (Ticket $record): bool => filled($record->reported_urgency) && $record->reported_urgency !== 'normal'),
                 Infolists\Components\TextEntry::make('asset_safety')->label('Kelayakan aset')->badge()
                     ->state(fn (Ticket $record): string => $record->maintenance?->asset_released_at

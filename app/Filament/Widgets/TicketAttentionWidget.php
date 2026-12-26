@@ -51,7 +51,9 @@ class TicketAttentionWidget extends TableWidget
             ->columns([
                 Tables\Columns\Layout\Split::make([
                     Tables\Columns\TextColumn::make('number')->label('Tiket')->searchable()
-                        ->description(fn (Ticket $record): string => $record->title)->wrap(),
+                        ->description(fn (Ticket $record): string => $record->title
+                            .(in_array($record->reported_urgency, ['urgent', 'emergency'], true)
+                                ? ' · Urgensi Pelapor: '.TicketResource::REPORTED_URGENCY_LABELS[$record->reported_urgency] : ''))->wrap(),
                     Tables\Columns\TextColumn::make('status')->label('Tahap')->badge()
                         ->wrap()
                         ->color(fn (Ticket $record): string => match ($record->status) {
