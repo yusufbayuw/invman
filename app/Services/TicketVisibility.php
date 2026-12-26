@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ItemManagementMembership;
 use App\Models\Ticket;
 use App\Models\TicketTeamMember;
 use App\Models\User;
@@ -60,7 +61,7 @@ class TicketVisibility
     {
         return $user && $user->is_enabled && (! $ticket->handling_scoped || $user->isAdmin()
             || ($ticket->g002_m003_item_management_id
-                && $user->itemManagements()->whereKey($ticket->g002_m003_item_management_id)->exists()));
+                && ItemManagementMembership::containsCurrent($user->id, $ticket->g002_m003_item_management_id)));
     }
 
     public function canOverride(?User $actor, ?User $subject, Ticket $ticket): bool
@@ -85,6 +86,6 @@ class TicketVisibility
         return ($user->isFacility() && $this->hasHandlingScope($user, $ticket))
             || ($ticket->assigned_to === $user->id && (! $ticket->handling_scoped || TicketTeamMember::qualifiesFor($ticket, $user)))
             || (filled($ticket->g002_m003_item_management_id)
-                && $user->itemManagements()->whereKey($ticket->g002_m003_item_management_id)->exists());
+                && ItemManagementMembership::containsCurrent($user->id, $ticket->g002_m003_item_management_id));
     }
 }

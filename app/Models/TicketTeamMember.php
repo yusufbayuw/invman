@@ -163,20 +163,30 @@ class TicketTeamMember extends Model
                 : (int) $technician->g001_m001_unit_id === (int) $ticket->g001_m001_unit_id);
         }
 
-        if (! User::query()->whereKey($technician->id)->where('is_enabled', true)->exists()
+        if (! ($authority ? $authority->user($technician->id)->is_enabled
+                : User::query()->whereKey($technician->id)->where('is_enabled', true)->exists())
             || (int) $ticket->reporter_id === (int) $technician->id) {
             return false;
         }
         if ($ticket->handling_scoped) {
-            return $technician->itemManagements()->whereKey($ticket->g002_m003_item_management_id)->exists()
-                || self::query()->where('user_id', $technician->id)->where('is_active', true)
-                    ->where('g002_m003_item_management_id', $ticket->g002_m003_item_management_id)->exists();
+            if (ItemManagementMembership::containsCurrent($technician->id, $ticket->g002_m003_item_management_id)) {
+                return true;
+            }
+            if ($authority) {
+                $member = $authority->teamMember($technician->id);
+
+                return $member?->is_active
+                    && (int) $member->g002_m003_item_management_id === (int) $ticket->g002_m003_item_management_id;
+            }
+
+            return self::query()->where('user_id', $technician->id)->where('is_active', true)
+                ->where('g002_m003_item_management_id', $ticket->g002_m003_item_management_id)->exists();
         }
         // Existing asset managers and facility roles continue to work without
         // requiring retrospective membership records.
         if ($technician->isFacility()
             || ($ticket->g002_m003_item_management_id
-                && $technician->itemManagements()->whereKey($ticket->g002_m003_item_management_id)->exists())) {
+                && ItemManagementMembership::containsCurrent($technician->id, $ticket->g002_m003_item_management_id))) {
             return true;
         }
         $member = self::query()->where('user_id', $technician->id)->where('is_active', true)->first();
