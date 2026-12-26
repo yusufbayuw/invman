@@ -10,13 +10,14 @@ use Illuminate\Validation\ValidationException;
 class WorkOrderWorkflow extends Model
 {
     protected $fillable = [
-        'g001_m001_unit_id', 'version', 'status', 'steps', 'assign_job_title_id',
-        'close_job_title_id', 'dispatch_job_title_id', 'created_by', 'published_at',
+        'g001_m001_unit_id', 'g002_m003_item_management_id', 'version', 'status', 'steps', 'assign_job_title_id',
+        'close_job_title_id', 'dispatch_job_title_id', 'created_by', 'published_at', 'require_initial_assessment',
         'material_procurement_v4', 'purchase_supervisor_title_id', 'purchase_manager_title_id', 'cash_settlement_v4', 'execution_qc_v4', 'budget_backlog_v4',
     ];
 
     protected $casts = [
         'steps' => 'array',
+        'require_initial_assessment' => 'boolean',
         'material_procurement_v4' => 'boolean',
         'cash_settlement_v4' => 'boolean',
         'execution_qc_v4' => 'boolean',
@@ -28,6 +29,16 @@ class WorkOrderWorkflow extends Model
     public function unit(): BelongsTo
     {
         return $this->belongsTo(G001M001Unit::class, 'g001_m001_unit_id');
+    }
+
+    public function management(): BelongsTo
+    {
+        return $this->belongsTo(G002M003ItemManagement::class, 'g002_m003_item_management_id');
+    }
+
+    public function scopeForScope(\Illuminate\Database\Eloquent\Builder $query, ?int $unitId, ?int $managementId = null): \Illuminate\Database\Eloquent\Builder
+    {
+        return $query->where('g001_m001_unit_id', $unitId)->where('g002_m003_item_management_id', $managementId);
     }
 
     public function assignTitle(): BelongsTo
@@ -70,6 +81,9 @@ class WorkOrderWorkflow extends Model
     protected static function booted(): void
     {
         static::updating(function (self $workflow): void {
+            if ($workflow->isDirty(['g001_m001_unit_id', 'g002_m003_item_management_id'])) {
+                throw ValidationException::withMessages(['workflow' => 'Cakupan workflow tidak dapat dipindahkan. Buat draft baru.']);
+            }
             if ($workflow->getOriginal('status') === 'published') {
                 throw ValidationException::withMessages(['workflow' => 'Versi terpublikasi tidak dapat diubah. Buat draft baru.']);
             }

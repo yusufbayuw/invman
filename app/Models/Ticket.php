@@ -19,7 +19,7 @@ class Ticket extends Model
         'source_key', 'title', 'description', 'location', 'reported_urgency', 'priority', 'status', 'resolved_at', 'closed_at',
     ];
 
-    protected $casts = ['resolved_at' => 'datetime', 'closed_at' => 'datetime', 'no_material_at' => 'datetime'];
+    protected $casts = ['resolved_at' => 'datetime', 'closed_at' => 'datetime', 'no_material_at' => 'datetime', 'handling_scoped' => 'boolean'];
 
     protected static function booted(): void
     {
@@ -32,6 +32,10 @@ class Ticket extends Model
         static::updating(function (self $ticket): void {
             if ($ticket->isDirty('procurement_workflow_id') && $ticket->getOriginal('procurement_workflow_id') !== null) {
                 throw ValidationException::withMessages(['workflow' => 'Snapshot pengadaan tiket tidak dapat diubah.']);
+            }
+            if ($ticket->isDirty('handling_scoped') || ($ticket->getOriginal('handling_scoped')
+                && $ticket->isDirty('g002_m003_item_management_id'))) {
+                throw ValidationException::withMessages(['management' => 'Cakupan pengelola tiket yang sudah dirutekan tidak dapat diubah.']);
             }
             if ($ticket->isDirty('workflow_mode')) {
                 throw ValidationException::withMessages(['workflow_mode' => 'Mode penanganan tiket tidak dapat diubah.']);
@@ -100,6 +104,7 @@ class Ticket extends Model
 
         return $workflow?->status === 'published'
             && ($workflow->g001_m001_unit_id === null || $workflow->g001_m001_unit_id === $this->g001_m001_unit_id)
+            && ($workflow->g002_m003_item_management_id === null || (int) $workflow->g002_m003_item_management_id === (int) $this->g002_m003_item_management_id)
             ? $workflow->procurementTitles() : null;
     }
 

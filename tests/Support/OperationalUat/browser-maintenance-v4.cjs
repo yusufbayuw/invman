@@ -1,3 +1,4 @@
+const headerAction = require('./header-action.cjs');
 const { chromium } = require('../../../output/operational-uat-runtime/browser/node_modules/playwright');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs/promises');
@@ -187,6 +188,15 @@ async function materialModal(page, label, fill, group = null) {
 }
 async function headerModal(page, kind, label, fill) {
     await ticket(page, kind);
+    if (label === 'Persetujuan Work Order') {
+        await press(await headerAction(page, 'workOrderApproval', true));
+        const dialog = page.locator('.fi-modal-window:visible').last();
+        await dialog.waitFor({ state: 'visible' });
+        if (fill) await fill(dialog);
+        await press(dialog.locator('button[type=submit]').last());
+        await dialog.waitFor({ state: 'hidden', timeout: 30000 });
+        return;
+    }
     await modal(page, page, label, fill);
 }
 

@@ -46,7 +46,7 @@ Penyerahan khusus hanya tersedia sesuai izin dan memerlukan alasan; bukti tidak 
 
 ## Teknologi dan persyaratan
 
-- **Backend:** PHP **8.2+**, Laravel **12**, Composer 2.
+- **Backend:** PHP **8.3+**, Laravel **12**, Composer 2. PHP 8.2 tidak lagi didukung karena versi OpenSpout yang diperbaiki memerlukan PHP 8.3 atau lebih baru. Sebelum upgrade, verifikasi versi PHP CLI, PHP-FPM, queue worker, scheduler, dan Reverb (jika aktif) pada staging.
 - **Panel:** Filament **3**, Filament Shield, Laravel Livewire.
 - **Frontend:** Vite, Tailwind CSS 3, **Node.js 22** dan npm (versi Node yang dipakai CI).
 - **Database:** MySQL **8.0** untuk target produksi yang diuji CI; SQLite digunakan dalam pengujian dan dapat dipakai untuk pengembangan.
@@ -235,3 +235,54 @@ Jalankan `php artisan migrate` saat memasang perubahan ini. Verifikasi fitur den
 - [Peningkatan Laravel 12](docs/LARAVEL-12-UPGRADE-2026-10.md) · [Pembaruan dependensi PHP](docs/DEPENDENCY-REMEDIATION-2026-10.md) · [Hardening npm](docs/NPM-BUILD-SECURITY-2026-10.md)
 
 **Batas cakupan:** integrasi MikroTik/Hotspot **tidak dikelola di InvMan**; pengembangannya dipisahkan ke repository [`yusufbayuw/dokumentasi`](https://github.com/yusufbayuw/dokumentasi). Jangan mengaktifkan kembali kontrol jaringan pada aplikasi inventaris ini tanpa keputusan arsitektur terpisah.
+
+### Tindakan bertahap Work Order
+
+Tombol utama pada detail tiket mengikuti tahap dan jabatan yang berlaku. Nama
+persetujuan mengikuti nama tahap dari workflow terpublikasi. Override dan
+tindakan sekunder berada di menu **Lainnya**; override penugasan dan pengesahan
+tidak tersedia sebelum persetujuan yang disyaratkan selesai.
+
+Pada draft **Alur Persetujuan Work Order**, aktifkan **Wajibkan penerimaan dan
+penilaian awal** (memerlukan jabatan penugasan aktif) untuk menjadikan penerimaan,
+penilaian dan keputusan penanganan sebagai prasyarat persetujuan/penugasan.
+Preset Alur Standar V4 mengaktifkannya. Estimasi hanya diwajibkan jika tahap
+persetujuan meminta estimasi. Backend memeriksa prasyarat yang sama, termasuk
+untuk tindakan override. Jika penerima awal kehilangan kewenangan, pegawai
+pengganti yang masih memenuhi jabatan/cakupan boleh mencatat penilaian dengan
+identitasnya sendiri; riwayat penerimaan tidak ditimpa.
+
+Migrasi mempertahankan konfigurasi versi workflow lama (penilaian awal tetap
+opsional). Buat dan publikasikan versi baru untuk mengaktifkan tahap wajib pada
+tiket baru. Tidak ada perubahan terhadap persetujuan yang sudah tercatat.
+
+### Routing kategori ke pengelola
+
+1. Pada **Pengelola Barang**, isi anggota aktif kelompok penanganan (misalnya IT,
+   perpustakaan, fasilitas atau transportasi). Tidak diperlukan role baru.
+2. Jika alur kerja berbeda, buat/publikasikan draft **Alur Persetujuan Work Order**
+   dengan cakupan Pengelola dan opsional Unit. Jabatan penugasan/pengesahan yang
+   dipilih harus diisi oleh anggota aktif kelompok; approver pusat/atasan pelapor
+   tetap dapat ditentukan secara eksplisit. Pastikan alur umum kompatibel jika
+   tidak membuat alur khusus.
+3. Pada **Kategori Laporan**, pilih **Pengelola default**. Aset dengan pengelola
+   yang sudah diketahui selalu diprioritaskan; tanpa pengelola aset, sistem
+   memakai default kategori. Kosong mempertahankan triase/routing lama.
+4. Laporan baru menyimpan pengelola dan aturan yang dipilih. Urutan pemilihan
+   workflow: unit+pengelola, semua unit+pengelola, unit umum, template global.
+   Versi dan draft dihitung independen untuk setiap pasangan cakupan.
+
+Kategori yang dimapping atau tiket baru yang memilih workflow khusus pengelola
+mengaktifkan batas penanganan. Fasilitas di luar kelompok tetap bisa memantau
+laporan umum, tetapi tidak bisa menugaskan, membatalkan, mencatat estimasi,
+mengesahkan, atau melakukan override lintas kelompok. Anggota pengelola
+memperoleh tindakan sesuai jabatan workflow; petugas terpilih tetap harus sesuai
+kelompok dan aturan tim. Admin tetap punya jalur pemulihan yang diaudit.
+Persetujuan pusat yang memang dikonfigurasi tidak dibatasi ke keanggotaan
+pengelola. Notifikasi tiket baru ditujukan ke anggota aktif pengelola.
+
+Perubahan mapping/publikasi tidak mengubah tiket lama. Aset berbeda pengelola
+tidak boleh ditambahkan ke tiket yang sudah dirutekan; buat laporan untuk aset
+yang benar. Import/export XLSX Kategori Laporan dan draft Workflow mendukung
+kolom mapping; pengelola tiket sendiri hanya informatif pada XLSX dan ditentukan
+oleh service saat impor tiket. Tidak ada perubahan peran inventaris.

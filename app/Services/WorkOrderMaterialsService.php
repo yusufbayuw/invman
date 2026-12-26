@@ -73,6 +73,7 @@ final class WorkOrderMaterialsService
         }
 
         return $ticket->assigned_to !== $actor->id
+            && ($role !== 'staff' || app(TicketVisibility::class)->hasHandlingScope($actor, $ticket))
             && app(WorkOrderWorkflowService::class)->hasActiveTitle($ticket, $actor, $titles[$role], $authority);
     }
 
@@ -624,6 +625,8 @@ final class WorkOrderMaterialsService
                     ->whereColumn('profile.purchase_supervisor_title_id', '!=', 'profile.purchase_manager_title_id')
                     ->where(fn ($unit) => $unit->whereNull('profile.g001_m001_unit_id')
                         ->orWhereColumn('profile.g001_m001_unit_id', 'tickets.g001_m001_unit_id'))
+                    ->where(fn ($group) => $group->whereNull('profile.g002_m003_item_management_id')
+                        ->orWhereColumn('profile.g002_m003_item_management_id', 'tickets.g002_m003_item_management_id'))
                     ->where('authority.is_active', true)->where('title.is_active', true)
                     ->where(fn ($unit) => $unit->whereNull('authority.g001_m001_unit_id')
                         ->orWhereColumn('authority.g001_m001_unit_id', 'tickets.g001_m001_unit_id'))

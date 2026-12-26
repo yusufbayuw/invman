@@ -86,7 +86,8 @@ class G009M023RoomChecklistResource extends Resource
                             ->label('Foto Kondisi')
                             ->image()
                             ->imageEditor()
-                            ->directory('room-checklists'),
+                            ->directory('room-checklists')
+                            ->hintAction(\App\Filament\Support\RecordFilePreview::hint('room-checklist', 'photo')),
                         Forms\Components\Textarea::make('notes')
                             ->label('Catatan Pemeriksaan')
                             ->placeholder('Tuliskan temuan atau tindak lanjut yang diperlukan.')

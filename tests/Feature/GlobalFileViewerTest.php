@@ -62,8 +62,53 @@ class GlobalFileViewerTest extends TestCase
         $url = route('files.record', ['kind' => 'building', 'id' => $building->id]);
         $this->actingAs($outsider)->get($url)->assertNotFound();
         $this->actingAs($admin)->get($url)->assertOk()->assertHeader('Content-Type', 'image/png');
+        $this->get(\App\Filament\Resources\G003M004BuildingResource::getUrl('view', ['record' => $building], panel: 'admin'))
+            ->assertOk()->assertSee('Lihat file')->assertSee($url, false);
+        $this->get(\App\Filament\Resources\G003M004BuildingResource::getUrl('edit', ['record' => $building], panel: 'admin'))
+            ->assertOk()->assertSee('Lihat file tersimpan')->assertSee($url, false);
         app(\App\Services\ModuleManager::class)->save($admin, ['rooms' => false]);
         $this->actingAs($admin)->get($url)->assertNotFound();
+    }
+
+    public function test_legacy_root_checklist_photo_remains_viewable_and_is_not_a_free_path(): void
+    {
+        Storage::fake('public');
+        config()->set('filament.default_filesystem_disk', 'public');
+        $this->seed(\Database\Seeders\RoleSeeder::class);
+        $admin = User::factory()->create();
+        $admin->assignRole(config('role.admin'));
+        $outsider = User::factory()->create();
+        $item = \App\Models\G002M007Item::create(['name' => 'Barang QA', 'quantity' => 1]);
+        $instance = $item->item_instance()->firstOrFail();
+        $name = (string) \Illuminate\Support\Str::ulid().'.png';
+        $image = \Illuminate\Http\UploadedFile::fake()->image('checklist.png', 16, 16);
+        Storage::disk('public')->put($name, $image->getContent());
+        $checklist = \App\Models\G009M022ItemInstanceChecklist::create([
+            'g002_m015_item_instance_id' => $instance->id,
+            'user_id' => $admin->id, 'date' => now()->startOfMonth(),
+            'photo' => $name, 'is_ok' => true,
+        ]);
+        $url = route('files.record', ['kind' => 'item-checklist', 'id' => $checklist->id]);
+        $this->actingAs($outsider)->get($url)->assertNotFound();
+        $this->actingAs($admin)->get($url)->assertOk()->assertHeader('Content-Type', 'image/png');
+        $this->assertStringContainsString('attachment', $this->get($url.'?download=1')->assertOk()->headers->get('Content-Disposition'));
+        $legacyHash = \Illuminate\Support\Str::random(40).'.png';
+        Storage::disk('public')->put($legacyHash, $image->getContent());
+        $checklist->forceFill(['photo' => $legacyHash])->save();
+        $this->get($url)->assertOk()->assertHeader('Content-Type', 'image/png');
+        $this->get(\App\Filament\Resources\G009M022ItemInstanceChecklistResource::getUrl('view', ['record' => $checklist], panel: 'admin'))
+            ->assertOk()->assertSee('Lihat foto')->assertSee($url, false);
+        $this->get(\App\Filament\Resources\G009M022ItemInstanceChecklistResource::getUrl('edit', ['record' => $checklist], panel: 'admin'))
+            ->assertOk()->assertSee('Lihat file tersimpan')->assertSee($url, false);
+
+        Storage::disk('public')->put('not-an-upload.png', $image->getContent());
+        $checklist->forceFill(['photo' => 'not-an-upload.png'])->save();
+        $this->get($url)->assertNotFound();
+        $checklist->forceFill(['photo' => 'item-checklists/../'.$name])->save();
+        $this->get($url)->assertNotFound();
+        $checklist->forceFill(['photo' => $name])->save();
+        app(\App\Services\ModuleManager::class)->save($admin, ['inventory' => false]);
+        $this->get($url)->assertNotFound();
     }
 
 }
