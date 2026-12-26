@@ -130,7 +130,12 @@ async function check(id, user, mobile, fn) {
     browser = await chromium.launch({ headless: true });
 
     await check('admin-report-and-preset', 'admin', false, async () => {
+        await page.locator('nav[aria-label="Pekerjaan sehari-hari"]').getByRole('link', { name: /Tiket Perlu Ditinjau/ }).waitFor();
+        await open('/admin/tiket?activeTab=approval');
+        await page.getByText('Tiket Perlu Ditinjau', { exact: true }).first().waitFor();
         await open('/admin/ringkasan-perawatan');
+        await page.getByText(/Saat ini · semua periode/).first().waitFor();
+        await page.getByText(/Periode dipilih ·/).first().waitFor();
         await page.getByText('Laporan Masuk', { exact: true }).waitFor();
         await page.getByText('Pekerjaan yang Melewati Tenggat', { exact: true }).waitFor();
         await page.locator('canvas').first().waitFor({ state: 'visible' });
@@ -218,6 +223,35 @@ async function check(id, user, mobile, fn) {
     });
 
     await check('reporter-mobile-scope', fixture.actors.reporter.username, true, async () => {
+        const workspace = page.locator('nav[aria-label="Pekerjaan sehari-hari"]');
+        const primary = workspace.locator('section[aria-label="Tindakan Cepat"]');
+        assert.equal(await primary.getByRole('link', { name: /Ajukan Peminjaman/ }).count(), 1);
+        assert.equal(await primary.locator('a[href$="/admin/ajukan-peminjaman"]').count(), 0);
+        await primary.getByRole('link', { name: /Ajukan Peminjaman/ }).click();
+        await page.waitForURL(base + '/admin/peminjaman-cepat');
+        const multi = page.getByRole('link', { name: 'Opsi lanjutan: multi-aset' });
+        await multi.waitFor();
+        await layout();
+        // The clean path is one click, before any form data is entered.
+        await multi.click();
+        await page.waitForURL(base + '/admin/ajukan-peminjaman');
+        await page.getByText('Tambah kebutuhan', { exact: true }).waitFor();
+        await open('/admin/peminjaman-cepat');
+        const purpose = page.locator('input[id="data.purpose"]');
+        await purpose.fill('Synthetic unsaved purpose');
+        await purpose.press('Tab');
+        const dirty = page.waitForEvent('dialog', { timeout: 15000 }).then(async dialog => {
+            assert.equal(dialog.type(), 'beforeunload');
+            await dialog.dismiss();
+        });
+        await Promise.all([dirty, multi.click({ noWaitAfter: true })]);
+        assert.equal(page.url(), base + '/admin/peminjaman-cepat');
+        assert.equal(await purpose.inputValue(), 'Synthetic unsaved purpose');
+        const discard = page.waitForEvent('dialog', { timeout: 15000 }).then(dialog => dialog.accept());
+        await Promise.all([discard, multi.click({ noWaitAfter: true })]);
+        await page.waitForURL(base + '/admin/ajukan-peminjaman');
+        await open('/admin/tiket?activeTab=reported');
+        await page.getByText('Laporan Saya', { exact: true }).first().waitFor();
         await open('/admin/ringkasan-perawatan');
         await page.getByText('Laporan Masuk', { exact: true }).waitFor();
         await page.getByText('Pekerjaan yang Melewati Tenggat', { exact: true }).waitFor();
@@ -233,7 +267,11 @@ async function check(id, user, mobile, fn) {
     });
 
     await check('technician-mobile-scope', fixture.actors.team.username, true, async () => {
-        await page.locator('nav[aria-label="Pekerjaan sehari-hari"]').getByRole('link', { name: /Tugas Saya/ }).first().waitFor();
+        const workspace = page.locator('nav[aria-label="Pekerjaan sehari-hari"]');
+        await workspace.getByRole('link', { name: /Tugas Saya/ }).first().waitFor();
+        assert.equal(await workspace.getByRole('link', { name: /Ajukan Peminjaman/ }).count(), 0);
+        await open('/admin/tiket?activeTab=mine');
+        await page.getByText('Tugas Saya', { exact: true }).first().waitFor();
         await open('/admin/tiket/' + fixture.repair.id);
         await page.getByText('Periksa tab Kebutuhan Material dan pembelian yang tersedia. Tindak lanjuti sesuai kewenangan Anda.', { exact: true }).waitFor();
         await open('/admin/ringkasan-perawatan', 403);

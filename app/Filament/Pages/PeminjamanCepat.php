@@ -26,6 +26,7 @@ use Illuminate\Validation\ValidationException;
 class PeminjamanCepat extends Page implements HasForms
 {
     use InteractsWithForms;
+    use \Filament\Pages\Concerns\HasUnsavedDataChangesAlert;
 
     protected static ?string $navigationIcon = 'heroicon-o-bolt';
 
@@ -49,7 +50,7 @@ class PeminjamanCepat extends Page implements HasForms
 
     public static function shouldRegisterNavigation(): bool
     {
-        return static::canAccess() && auth()->user()->isSarpras();
+        return static::canAccess();
     }
 
     public function mount(): void

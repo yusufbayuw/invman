@@ -23,6 +23,8 @@ class G003M006RoomResource extends Resource
 
     protected static ?string $navigationGroup = 'Data Aset';
 
+    protected static ?int $navigationSort = -20;
+
     protected static ?string $navigationIcon = 'heroicon-o-map-pin';
 
     protected static ?string $slug = 'room';

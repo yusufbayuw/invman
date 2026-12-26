@@ -18,6 +18,8 @@ class G008M017VehicleResource extends Resource
 
     protected static ?string $navigationGroup = 'Data Aset';
 
+    protected static ?int $navigationSort = -10;
+
     protected static ?string $navigationIcon = 'heroicon-o-truck';
 
     protected static ?string $slug = 'vehicle';

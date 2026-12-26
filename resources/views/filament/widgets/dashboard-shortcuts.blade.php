@@ -1,9 +1,11 @@
 <x-filament-widgets::widget>
     @php
         $links = collect($this->shortcuts());
-        $groups = [
-            'Tindakan Cepat' => $links->where('featured', true)->values(),
-            'Pantau & Tindak Lanjut' => $links->where('featured', false)->values(),
+        $actions = ['Tindakan Cepat' => $links->where('group', 'action')->values()];
+        $queue = ['Perlu Ditindaklanjuti' => $links->where('group', 'queue')->values()];
+        $groups = ($this->prioritizesQueue() ? $queue + $actions : $actions + $queue) + [
+            'Pantau & Riwayat' => $links->where('group', 'monitor')->values(),
+            'Opsi Lanjutan' => $links->where('group', 'secondary')->values(),
         ];
     @endphp
     <nav aria-label="Pekerjaan sehari-hari" class="space-y-5">

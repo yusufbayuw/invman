@@ -22,6 +22,8 @@ class G002M007ItemResource extends Resource
 
     protected static ?string $navigationGroup = 'Data Aset';
 
+    protected static ?int $navigationSort = -40;
+
     protected static ?string $navigationIcon = 'heroicon-o-cube';
 
     protected static ?string $slug = 'item';

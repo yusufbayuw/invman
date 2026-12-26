@@ -34,7 +34,7 @@ class RingkasanPeminjaman extends BaseDashboard
 
     protected function getHeaderActions(): array
     {
-        return [\Filament\Actions\Action::make('exportData')->label('Ekspor Pengajuan')->icon('heroicon-o-arrow-down-tray')
+        return [\Filament\Actions\Action::make('exportData')->label('Ekspor pengajuan (filter aktif)')->icon('heroicon-o-arrow-down-tray')
             ->action(fn () => app(\App\Services\DataExchange\ResourceDataExchange::class)->download(
                 \App\Filament\Resources\G004M008ActivityResource::class, query: $this->loanQuery(),
             ))];
@@ -52,7 +52,7 @@ class RingkasanPeminjaman extends BaseDashboard
     {
         return $form->schema([
             Section::make('Filter Ringkasan')
-                ->description('Tanggal dan status memfilter angka pengajuan, grafik, dan daftar terbaru. Unit juga memfilter Prioritas Reservasi Aset; tanggal dan status tidak menyembunyikan pekerjaan aktif atau terlambat. Kalender memiliki rentang sendiri.')
+                ->description('Periode dan status dipilih: angka pengajuan, grafik, daftar terbaru, dan ekspor. Kondisi saat ini (semua periode): Prioritas Reservasi Aset, sesuai filter unit. Kalender memiliki rentang sendiri.')
                 ->icon('heroicon-o-funnel')
                 ->schema([
                     DatePicker::make('start_date')

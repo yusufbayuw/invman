@@ -32,6 +32,7 @@ use Illuminate\Support\HtmlString;
 class AjukanPeminjaman extends Page implements HasForms
 {
     use InteractsWithForms;
+    use \Filament\Pages\Concerns\HasUnsavedDataChangesAlert;
 
     protected static ?string $navigationIcon = 'heroicon-o-plus-circle';
 

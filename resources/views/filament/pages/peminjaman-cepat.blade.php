@@ -29,4 +29,5 @@
             </div>
         </form>
     </div>
+    <x-filament-panels::page.unsaved-data-changes-alert />
 </x-filament-panels::page>

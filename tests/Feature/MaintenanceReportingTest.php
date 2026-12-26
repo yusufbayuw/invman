@@ -51,7 +51,8 @@ class MaintenanceReportingTest extends TestCase
             'start_date' => '2026-12-01 00:00:00', 'end_date' => '2026-12-31 00:00:00',
         ]));
         $this->get(RingkasanPerawatan::getUrl())->assertOk()->assertSee('Laporan Masuk')
-            ->assertSee('Pekerjaan Terlambat')->assertSee('Pekerjaan yang Melewati Tenggat');
+            ->assertSee('Pekerjaan Terlambat')->assertSee('Pekerjaan yang Melewati Tenggat')
+            ->assertSee('Periode dipilih')->assertSee('Saat ini · semua periode')->assertSee('Ekspor tiket (periode dipilih)');
         Livewire::test(MaintenanceOverdueTickets::class, ['filters' => $filters])
             ->assertCanSeeTableRecords([$old, $foreign])->assertCanNotSeeTableRecords([$closed]);
 

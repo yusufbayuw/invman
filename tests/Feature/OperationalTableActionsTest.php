@@ -109,6 +109,7 @@ class OperationalTableActionsTest extends TestCase
         $this->actingAs($approver);
         $this->assertFalse($approver->isFacility());
         Livewire::test(ListTickets::class)
+            ->assertSet('activeTab', 'my_approvals')
             ->assertCanSeeTableRecords([$ticket])
             ->assertTableActionVisible('work_order_decision', $ticket)
             ->filterTable('status', 'open')
@@ -257,6 +258,8 @@ class OperationalTableActionsTest extends TestCase
         $ticket->refresh();
         $this->actingAs($technician);
         Livewire::test(ListTickets::class)
+            ->assertSet('activeTab', 'approval')->set('activeTab', 'mine')
+            ->assertCanSeeTableRecords([$ticket])
             ->assertTableActionVisible('start_work', $ticket)
             ->callTableAction('start_work', $ticket)
             ->assertHasNoTableActionErrors();

@@ -61,10 +61,6 @@ class Dashboard extends BaseDashboard
     {
         return [
             ActionGroup::make([
-                Action::make('ajukanLainnya')->label('Ajukan Peminjaman')
-                    ->icon('heroicon-o-plus-circle')
-                    ->visible(fn (): bool => PeminjamanCepat::canAccess() && (auth()->user()?->isFacility() ?? false))
-                    ->url(PeminjamanCepat::getUrl()),
                 Action::make('tugasSaya')->label('Tugas Saya')
                     ->icon('heroicon-o-wrench-screwdriver')
                     ->visible(fn (): bool => TugasTeknisi::hasActiveTasks() && (auth()->user()?->isFacility() ?? false))

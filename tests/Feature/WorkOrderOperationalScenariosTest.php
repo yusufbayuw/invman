@@ -394,7 +394,7 @@ class WorkOrderOperationalScenariosTest extends TestCase
             ->assertCanSeeTableRecords([$line]);
         $orders = Livewire::test(TicketWorkOrderMaterialOrdersRelationManager::class, $params)
             ->assertCanSeeTableRecords([$order]);
-        $list = Livewire::test(ListTickets::class)->assertCanSeeTableRecords([$d['ticket']]);
+        $list = Livewire::test(ListTickets::class)->set('activeTab', 'all')->assertCanSeeTableRecords([$d['ticket']]);
         $tasks = Livewire::test(TugasTeknisi::class)->assertOk()
             ->callTableAction('exportScopedTable')->assertFileDownloaded('tugas-teknisi.xlsx');
         $modules = app(ModuleManager::class);

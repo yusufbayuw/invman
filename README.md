@@ -286,3 +286,14 @@ tidak boleh ditambahkan ke tiket yang sudah dirutekan; buat laporan untuk aset
 yang benar. Import/export XLSX Kategori Laporan dan draft Workflow mendukung
 kolom mapping; pengelola tiket sendiri hanya informatif pada XLSX dan ditentukan
 oleh service saat impor tiket. Tidak ada perubahan peran inventaris.
+
+
+### Penyederhanaan UX operasional InvMan (INV-SIM-02/03/05/07)
+
+- Dasbor membedakan tindakan baru, antrean yang perlu ditindaklanjuti, pantauan/riwayat, dan opsi lanjutan berdasarkan kewenangan yang sudah ada. Petugas mendahulukan antrean; pemohon mendahulukan pengajuan.
+- **Ajukan Peminjaman** membuka formulir cepat. Untuk beberapa kebutuhan atau draf, gunakan **Pengajuan Multi-aset** / URL pengajuan lengkap yang sudah ada. Peringatan native Filament melindungi isian yang belum disimpan.
+- Daftar tiket menggunakan tab sesuai tugas: pelapor → Laporan Saya; teknisi → Tugas Saya; pengelola/Fasilitas → Tiket Perlu Ditinjau; pemeriksa dengan keputusan aktif → Persetujuan Saya. Semua Tiket tetap memakai scope akses lama. Tab eksplisit yang sah tetap berfungsi.
+- Perhatian pengelola diurutkan di database: kritis internal, darurat pelapor (open/reopened), pekerjaan belum tercatat selesai dan terlambat, tinggi internal, mendesak pelapor (open/reopened), lainnya. Tenggat tersedia lebih awal lalu pembaruan terbaru/ID memastikan urutan stabil. Urutan bukan prioritas/SLA baru; laporan/teknisi murni tetap terbaru dahulu.
+- Data Aset mendahulukan Barang (jenis/model), Barang Satuan (unit fisik), Ruangan dan Kendaraan. Master, pencarian resource, favorit, QR, serta tautan lama tetap tersedia sesuai izin dan modul.
+- Ringkasan Perawatan: Laporan Masuk, Ditutup, dan Hasil Tepat Waktu mengikuti periode laporan dipilih (hasil dengan tenggat tercatat; tanpa denominator = Belum ada data). Tiket Aktif, Pekerjaan Terlambat dan Tindak Lanjut RKA adalah kondisi saat ini semua periode; RKA hanya untuk pengguna yang telah berwenang dan bukan anggaran disetujui. Ekspor tiket mengikuti periode dan unit yang berlaku. Ringkasan Peminjaman: pengajuan/grafik/terbaru/ekspor mengikuti filter aktif, prioritas reservasi seluruh periode, kalender rentang sendiri. Rekapan Penggunaan adalah rincian sesuai filter.
+- Kontrol, workflow, schema, data, dan izin existing tidak berubah. INV-SIM-08 (UAT operasional penuh dan penerimaan release) tetap tahap terpisah; lihat [checklist kesiapan](docs/operational-readiness/PRODUCTION-GO-NOGO.md). Tidak ada keputusan production GO dari perubahan UX ini.
