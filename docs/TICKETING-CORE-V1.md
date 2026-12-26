@@ -36,7 +36,7 @@ Uji role sarpras, fasilitas, pengelola aset, dan unit asing. Konfirmasi file dal
 
 ## Lampiran komentar dan pratinjau privat (Filament)
 
-- Di **Percakapan**, foto JPG/PNG pada komentar ditampilkan menggunakan `ImageEntry` bawaan Filament; nama file dan unduhan menggunakan `TextEntry`. Berkas PDF terbuka melalui preview inline browser, tanpa modal JavaScript, CDN viewer, atau layanan eksternal.
+- Di **Percakapan**, tiap pesan ditampilkan ringkas sebagai penulis, isi, waktu dan tautan Lampiran bila ada. Tautan membuka File Viewer privat dengan opsi unduh; catatan internal tetap hanya terlihat bagi pengguna berwenang JavaScript, CDN viewer, atau layanan eksternal.
 - Semua file tetap di disk `local` privat. Endpoint `/tiket/lampiran/{attachment}` tetap memerlukan login dan otorisasi tiket; lampiran pada komentar internal hanya dapat diakses petugas berwenang. `?download=1` memaksa unduh, sedangkan tautan biasa memberikan preview inline untuk JPG/PNG/PDF.
 - File diverifikasi ulang sebelum di-stream, respons memakai `Cache-Control: private, no-store`, `nosniff`, dan audit akses `attachment_viewed` / `attachment_downloaded`. Akses lampiran untuk akun tidak berwenang menghasilkan HTTP 404.
 - Upload baru diperiksa berdasarkan ekstensi **dan** MIME byte aktual, signature PDF atau struktur gambar, ukuran maksimal 5 MB, dan larangan path traversal. Berkas lama yang tidak valid tidak akan disajikan sebagai preview.

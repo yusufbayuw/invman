@@ -87,7 +87,8 @@ class G009M024VehicleChecklistResource extends Resource
                             ->label('Foto Kondisi')
                             ->image()
                             ->imageEditor()
-                            ->directory('vehicle-checklists'),
+                            ->directory('vehicle-checklists')
+                            ->hintAction(\App\Filament\Support\RecordFilePreview::hint('vehicle-checklist', 'photo')),
                         Forms\Components\Textarea::make('notes')
                             ->label('Catatan Pemeriksaan')
                             ->placeholder('Tuliskan temuan atau tindak lanjut yang diperlukan.')

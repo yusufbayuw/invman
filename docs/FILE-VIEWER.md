@@ -15,7 +15,8 @@ Tidak ada viewer pihak ketiga, package baru, migration, atau menu baru.
 - Lampiran kegiatan, bukti/ceklist serah-terima, foto/denah master dan riwayat
   memakai ID record serta otorisasi resource atau LoanHandoverQrService. Tidak
   menerima path bebas; path dibatasi folder yang dikenal. Root legacy menggunakan
-  nama file ULID/UUID. Disk selain local/public tidak didukung oleh endpoint baru.
+  nama file hasil upload ULID/UUID/hash 40 karakter, termasuk foto checklist barang
+  lama yang disimpan di root storage. Disk selain local/public tidak didukung oleh endpoint baru.
 - Chat message card memakai route berbasis ID pesan, dibatasi pengirim/penerima,
   akun aktif dan chat enabled. Gallery/upload Chatify yang lama tidak dirombak.
 - File yang sudah berada di disk publik tidak dimigrasikan oleh perubahan viewer.
@@ -26,6 +27,10 @@ Tidak ada viewer pihak ketiga, package baru, migration, atau menu baru.
   tidak menjalankan HTML/SVG. Data teks memakai textContent. URL blob dicabut
   ketika viewer ditutup. Ekspor Excel/CSV dan tautan unduh yang disengaja tetap
   berfungsi sebagai unduhan, tidak diintersep sebagai preview.
+- Form edit menyediakan Lihat file tersimpan untuk lampiran yang sudah disimpan;
+  rincian gedung, lantai, dan checklist barang mempunyai tautan viewer langsung.
+  Jika browser tidak mendukung PDF tertanam, Buka di Tab Baru membuka endpoint
+  yang sama tanpa layanan eksternal.
 
 Uji lokal: feature tests GlobalFileViewerTest, LoanHandoverPdfTest,
 TicketingCoreTest, TicketMaintenanceV3Test, WorkOrderProcurementV4Test.

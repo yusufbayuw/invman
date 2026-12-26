@@ -97,6 +97,7 @@ class G007M014RoomHistoryResource extends Resource
                     ->label('Foto Dokumentasi')
                     ->image()
                     ->directory('room-history')
+                    ->hintAction(\App\Filament\Support\RecordFilePreview::hint('room-history', 'photo'))
                     ->columnSpanFull(),
             ])
             ->columns(2);
