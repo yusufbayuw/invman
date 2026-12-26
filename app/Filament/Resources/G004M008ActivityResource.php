@@ -369,6 +369,7 @@ class G004M008ActivityResource extends Resource
                     ->minDate(fn (Get $get) => $get('start_time') ? \Carbon\Carbon::parse($get('start_time'))->addMinute() : now()),
                 Forms\Components\FileUpload::make('attachment')
                     ->directory('loan-request-attachments')
+                    ->hintAction(\App\Filament\Support\RecordFilePreview::hint('activity', 'attachment'))
                     ->label('Lampiran (jika ada)'),
             ]);
     }

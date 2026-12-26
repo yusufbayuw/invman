@@ -98,6 +98,7 @@ class G007M021VehicleHistoryResource extends Resource
                     ->label('Foto Dokumentasi')
                     ->image()
                     ->directory('vehicle-history')
+                    ->hintAction(\App\Filament\Support\RecordFilePreview::hint('vehicle-history', 'photo'))
                     ->columnSpanFull(),
             ])
             ->columns(2);
