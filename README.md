@@ -235,3 +235,23 @@ Jalankan `php artisan migrate` saat memasang perubahan ini. Verifikasi fitur den
 - [Peningkatan Laravel 12](docs/LARAVEL-12-UPGRADE-2026-10.md) · [Pembaruan dependensi PHP](docs/DEPENDENCY-REMEDIATION-2026-10.md) · [Hardening npm](docs/NPM-BUILD-SECURITY-2026-10.md)
 
 **Batas cakupan:** integrasi MikroTik/Hotspot **tidak dikelola di InvMan**; pengembangannya dipisahkan ke repository [`yusufbayuw/dokumentasi`](https://github.com/yusufbayuw/dokumentasi). Jangan mengaktifkan kembali kontrol jaringan pada aplikasi inventaris ini tanpa keputusan arsitektur terpisah.
+
+### Tindakan bertahap Work Order
+
+Tombol utama pada detail tiket mengikuti tahap dan jabatan yang berlaku. Nama
+persetujuan mengikuti nama tahap dari workflow terpublikasi. Override dan
+tindakan sekunder berada di menu **Lainnya**; override penugasan dan pengesahan
+tidak tersedia sebelum persetujuan yang disyaratkan selesai.
+
+Pada draft **Alur Persetujuan Work Order**, aktifkan **Wajibkan penerimaan dan
+penilaian awal** (memerlukan jabatan penugasan aktif) untuk menjadikan penerimaan,
+penilaian dan keputusan penanganan sebagai prasyarat persetujuan/penugasan.
+Preset Alur Standar V4 mengaktifkannya. Estimasi hanya diwajibkan jika tahap
+persetujuan meminta estimasi. Backend memeriksa prasyarat yang sama, termasuk
+untuk tindakan override. Jika penerima awal kehilangan kewenangan, pegawai
+pengganti yang masih memenuhi jabatan/cakupan boleh mencatat penilaian dengan
+identitasnya sendiri; riwayat penerimaan tidak ditimpa.
+
+Migrasi mempertahankan konfigurasi versi workflow lama (penilaian awal tetap
+opsional). Buat dan publikasikan versi baru untuk mengaktifkan tahap wajib pada
+tiket baru. Tidak ada perubahan terhadap persetujuan yang sudah tercatat.

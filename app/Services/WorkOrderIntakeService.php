@@ -30,7 +30,23 @@ final class WorkOrderIntakeService
 
     public function canAssess(Ticket $ticket, User $actor, ?WorkOrderAuthoritySnapshot $authority = null): bool
     {
-        return $ticket->workOrderIntake?->received_by === $actor->id && $this->canHandle($ticket, $actor, $authority);
+        $receiverId = $ticket->workOrderIntake?->received_by;
+        if (! $receiverId || ! $this->canHandle($ticket, $actor, $authority)) {
+            return false;
+        }
+        if ((int) $receiverId === (int) $actor->id) {
+            return true;
+        }
+        // A mandatory stage must not be orphaned when its original receiver
+        // loses authority. Keep the immutable receipt and record the actual assessor.
+        if (! app(WorkOrderWorkflowService::class)->requiresInitialAssessment($ticket)) {
+            return false;
+        }
+
+        $receiver = $authority ? $authority->user($receiverId) : User::query()->findOrFail($receiverId);
+
+        return ! $this->canHandle($ticket, $receiver, $authority);
+
     }
 
     public function receive(Ticket $ticket, User $actor): void
@@ -72,10 +88,10 @@ final class WorkOrderIntakeService
             $locked = Ticket::query()->lockForUpdate()->findOrFail($ticket->id);
             app(ModuleManager::class)->assertAdvanced($locked);
             $this->lockIntakeContext($locked);
-            $authority = WorkOrderAuthoritySnapshot::lock([$actor->id]);
+            $authority = WorkOrderAuthoritySnapshot::lock([$actor->id, $locked->workOrderIntake?->received_by]);
             $actor = $authority->user($actor->id);
             if (! $this->canAssess($locked, $actor, $authority)) {
-                throw ValidationException::withMessages(['assessment' => 'Penilaian hanya dapat dicatat oleh penerima laporan yang masih berwenang.']);
+                throw ValidationException::withMessages(['assessment' => 'Penilaian hanya dapat dicatat oleh penerima laporan atau pengganti yang masih berwenang.']);
             }
             $latest = $locked->workOrderAssessments()->orderByDesc('version')->lockForUpdate()->first();
             if (($latest?->version ?? 0) !== $expectedVersion) {
@@ -88,6 +104,7 @@ final class WorkOrderIntakeService
             $locked->events()->create([
                 'actor_id' => $actor->id, 'action' => 'work_order_assessment_recorded',
                 'from_value' => $latest ? (string) $latest->version : null, 'to_value' => (string) $next,
+                'notes' => $locked->workOrderIntake->received_by !== $actor->id ? 'Penilaian oleh pengganti berwenang; penerima awal tidak lagi berwenang.' : null,
             ]);
         }, 3);
     }

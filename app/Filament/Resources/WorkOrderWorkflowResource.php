@@ -46,6 +46,13 @@ class WorkOrderWorkflowResource extends Resource
             Forms\Components\Select::make('assign_job_title_id')->label('Jabatan untuk persetujuan & penugasan teknisi')
                 ->relationship('assignTitle', 'name', fn ($query) => $query->where('is_active', true))->searchable()->preload()
                 ->helperText('Pejabat yang boleh menyetujui dan menugaskan teknisi. Jika kosong, gunakan kewenangan Fasilitas existing. Pemegang jabatan harus aktif dan sesuai cakupan.')->live(),
+            Forms\Components\Toggle::make('require_initial_assessment')
+                ->label('Wajibkan penerimaan dan penilaian awal')
+                ->default(false)
+                ->visible(fn (Forms\Get $get): bool => filled($get('assign_job_title_id')))
+                ->dehydratedWhenHidden()
+                ->dehydrateStateUsing(fn ($state, Forms\Get $get): bool => filled($get('assign_job_title_id')) && (bool) $state)
+                ->helperText('Jika aktif, pengelola yang berwenang wajib menerima, menilai, dan menentukan penanganan sebelum persetujuan atau penugasan. Berlaku untuk tiket baru setelah publikasi.'),
             Forms\Components\Select::make('close_job_title_id')->label('Jabatan pengesahan akhir')
                 ->relationship('closeTitle', 'name', fn ($query) => $query->where('is_active', true))->searchable()->preload()
                 ->helperText('Jabatan untuk pengesahan penyelesaian. Kosong mempertahankan kewenangan Fasilitas existing; tidak membuat pekerjaan otomatis disetujui.')->live(),

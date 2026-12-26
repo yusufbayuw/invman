@@ -29,11 +29,25 @@ final class WorkOrderEstimateService
         return $revision ? $ticket->workOrderEstimates()->where('revision', $revision)->orderByDesc('version')->when($lock, fn ($q) => $q->lockForUpdate())->first() : null;
     }
 
+    public function requiredByPendingStep(Ticket $ticket): bool
+    {
+        return $ticket->workOrderApprovals()->with('workflow')->where('checkpoint', 'start')
+            ->where('status', 'pending')->get()->contains(fn (WorkOrderApproval $step): bool => $this->requiresEstimate($step));
+    }
+
+    private function stageAllowsEstimate(Ticket $ticket): bool
+    {
+        $workflow = app(WorkOrderWorkflowService::class);
+
+        return $workflow->initialPlanReady($ticket)
+            && (! $workflow->requiresInitialAssessment($ticket) || $this->requiredByPendingStep($ticket));
+    }
+
     public function canRecord(Ticket $ticket, User $actor, ?Collection $steps = null, ?WorkOrderAuthoritySnapshot $authority = null): bool
     {
         $steps ??= $ticket->workOrderApprovals()->get();
 
-        return app(ModuleManager::class)->enabled('work_orders') && $ticket->usesAdvancedWorkflow() && $actor->is_enabled && $actor->id !== $ticket->reporter_id
+        return $this->stageAllowsEstimate($ticket) && app(ModuleManager::class)->enabled('work_orders') && $ticket->usesAdvancedWorkflow() && $actor->is_enabled && $actor->id !== $ticket->reporter_id
             && $ticket->status === 'open' && $ticket->maintenance && ! $ticket->maintenance->approved_at
             && $steps->where('checkpoint', 'start')->isNotEmpty()
             && $steps->where('checkpoint', 'start')->where('status', 'rejected')->isEmpty()
@@ -44,7 +58,7 @@ final class WorkOrderEstimateService
     public function canRecordOverride(Ticket $ticket, User $actor): bool
     {
         $steps = $ticket->workOrderApprovals()->get();
-        return app(ModuleManager::class)->enabled('work_orders') && $ticket->usesAdvancedWorkflow() && $actor->is_enabled && $ticket->status === 'open'
+        return $this->stageAllowsEstimate($ticket) && app(ModuleManager::class)->enabled('work_orders') && $ticket->usesAdvancedWorkflow() && $actor->is_enabled && $ticket->status === 'open'
             && $ticket->maintenance && ! $ticket->maintenance->approved_at
             && $steps->where('checkpoint', 'start')->isNotEmpty()
             && $steps->where('checkpoint', 'start')->where('status', 'rejected')->isEmpty()

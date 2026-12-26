@@ -127,7 +127,9 @@ class ViewTicket extends ViewRecord
 
         // Reuse the real page actions and their existing visibility checks;
         // this is guidance, not a second workflow or authorization rule.
-        $actions = collect($this->getCachedHeaderActions())->keyBy(fn (Actions\Action $action) => $action->getName());
+        $actions = collect($this->getCachedHeaderActions())
+            ->flatMap(fn ($action) => $action instanceof Actions\ActionGroup ? $action->getFlatActions() : [$action])
+            ->keyBy(fn (Actions\Action $action) => $action->getName());
         $priorities = [
             'reviseWorkOrderDisposition', 'reviseWorkOrder', 'reworkRejectedWorkOrder',
             'receiveWorkOrder', 'assessWorkOrder', 'handlingPlan', 'recordWorkOrderEstimate',
@@ -186,11 +188,15 @@ class ViewTicket extends ViewRecord
         // so the same Livewire response renders the new status and next action.
         if ($this->record instanceof Model) {
             $this->record->refresh();
+            if (app(TicketVisibility::class)->canView(auth()->user(), $this->record)) {
+                $this->cachedHeaderActions = [];
+                $this->cacheHeaderActions();
+            }
         }
     }
     protected function getHeaderActions(): array
     {
-        return [
+        $actions = [
             Actions\Action::make('comment')
                 ->label('Tambah Komentar')->icon('heroicon-o-chat-bubble-left-right')
                 ->form([
@@ -477,7 +483,7 @@ class ViewTicket extends ViewRecord
                     Notification::make()->title('Estimasi override tercatat')->success()->send();
                 }),
             Actions\Action::make('workOrderApproval')
-                ->label('Persetujuan Work Order')->icon('heroicon-o-document-check')->color('warning')
+                ->label(fn (): string => $this->nextWorkOrderApproval()?->label ?? 'Persetujuan Work Order')->icon('heroicon-o-document-check')->color('warning')
                 ->visible(fn (): bool => $this->getRecord()->usesAdvancedWorkflow() && ($step = $this->nextWorkOrderApproval()) !== null
                     && app(WorkOrderWorkflowService::class)->canDecide($step, auth()->user()))
                 ->modalHeading(fn (): string => $this->nextWorkOrderApproval()?->label ?? 'Persetujuan Work Order')
@@ -645,9 +651,8 @@ class ViewTicket extends ViewRecord
                 ->label('Setujui & Tetapkan PIC')->icon('heroicon-o-check-badge')->color('success')
                 ->visible(fn (): bool => $this->getRecord()->maintenance !== null
                     && $this->getRecord()->status === 'open'
-                    && ! in_array($this->getRecord()->handlingPlan?->decision, WorkOrderHandlingService::NON_REPAIR, true)
-                    && app(WorkOrderWorkflowService::class)->canPerform($this->getRecord(), auth()->user(), 'assign')
-                    && ! $this->getRecord()->workOrderApprovals()->where('checkpoint', 'start')->whereIn('status', ['pending', 'rejected'])->exists())
+                    && $this->canAssignAtCurrentStage()
+                    && app(WorkOrderWorkflowService::class)->canPerform($this->getRecord(), auth()->user(), 'assign'))
                 ->form([
                     Forms\Components\Select::make('technician')->label('Koordinator / teknisi penanggung jawab')
                         ->helperText('Bisa pilih koordinator terlebih dahulu. Setelah disetujui, koordinator dapat mendelegasikan kepada petugas lapangan.')
@@ -808,7 +813,7 @@ class ViewTicket extends ViewRecord
                 ->label('Override Penugasan')->icon('heroicon-o-shield-check')->color('warning')
                 ->visible(fn (): bool => $this->getRecord()->maintenance !== null
                     && $this->getRecord()->status === 'open'
-                    && ! in_array($this->getRecord()->handlingPlan?->decision, WorkOrderHandlingService::NON_REPAIR, true)
+                    && $this->canAssignAtCurrentStage()
                     && $this->canOverrideSuperior())
                 ->form([
                     Forms\Components\Select::make('technician')->label('Petugas yang ditugaskan')
@@ -875,6 +880,7 @@ class ViewTicket extends ViewRecord
                     && $this->getRecord()->status === 'resolved'
                     && $this->getRecord()->maintenance->verified_at !== null
                     && (! $this->getRecord()->executionQcEnabled() || $this->getRecord()->maintenance->execution_acknowledged_at !== null)
+                    && app(WorkOrderWorkflowService::class)->checkpointReady($this->getRecord(), 'final')
                     && $this->canOverrideSuperior())
                 ->form([
                     Forms\Components\Toggle::make('safe')->label('Aset terverifikasi fisik aman digunakan')
@@ -933,6 +939,44 @@ class ViewTicket extends ViewRecord
                     Notification::make()->title('Status diperbarui')->success()->send();
                 }),
         ];
+
+        $main = [];
+        $other = [];
+        $ticket = $this->getRecord();
+        $workflow = app(WorkOrderWorkflowService::class);
+        $intake = app(WorkOrderIntakeService::class);
+        $initialInputAvailable = $intake->canReceive($ticket, auth()->user())
+            || (! $ticket->workOrderAssessments()->exists() && $intake->canAssess($ticket, auth()->user()));
+        foreach ($actions as $action) {
+            $name = $action->getName();
+            $action->extraAttributes(['data-wo-action' => $name], merge: true);
+            $secondary = str_starts_with($name, 'override')
+                || in_array($name, ['cancelMaintenance', 'reassignWorkOrderApproval', 'linkAsset',
+                    'requestWorkOrderConsultation', 'withdrawWorkOrderConsultation'], true)
+                || ($name === 'recordWorkOrderEstimate' && ! app(WorkOrderEstimateService::class)->requiredByPendingStep($ticket))
+                || ($initialInputAvailable && ! $workflow->requiresInitialAssessment($ticket)
+                    && in_array($name, ['handlingPlan', 'recordWorkOrderEstimate', 'approveMaintenance', 'workOrderApproval'], true));
+            if ($secondary) {
+                $other[] = $action;
+            } else {
+                $main[] = $action;
+            }
+        }
+
+        if ($other !== []) {
+            $main[] = Actions\ActionGroup::make($other)->label('Lainnya')->button()
+                ->color('gray')->icon('heroicon-o-ellipsis-horizontal');
+        }
+
+        return $main;
+    }
+
+    private function canAssignAtCurrentStage(): bool
+    {
+        $ticket = $this->getRecord();
+
+        return (! $ticket->handlingPlan || $ticket->handlingPlan->decision === 'repair')
+            && app(WorkOrderWorkflowService::class)->checkpointReady($ticket, 'start');
     }
 
     private function canOverrideSuperior(): bool

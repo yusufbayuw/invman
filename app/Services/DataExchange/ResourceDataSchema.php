@@ -74,6 +74,7 @@ class ResourceDataSchema
             M\WorkOrderWorkflow::class => ['g001_m001_unit_id' => $fk(M\G001M001Unit::class),
                 'assign_job_title_id' => $fk(M\WorkOrderJobTitle::class), 'close_job_title_id' => $fk(M\WorkOrderJobTitle::class),
                 'dispatch_job_title_id' => $fk(M\WorkOrderJobTitle::class), 'steps' => ['required', 'array'],
+                'require_initial_assessment' => ['sometimes', 'boolean'],
                 'material_procurement_v4' => ['sometimes', 'boolean'],
                 'purchase_supervisor_title_id' => $fk(M\WorkOrderJobTitle::class),
                 'purchase_manager_title_id' => $fk(M\WorkOrderJobTitle::class)],
